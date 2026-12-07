@@ -378,11 +378,12 @@ jobs:
           helm repo update
 
           helm upgrade --install traefik traefik/traefik \
+            --version 43.1.0 \
             --namespace traefik \
             --create-namespace \
             --set ports.web.hostPort=80 \
             --set ports.websecure.hostPort=443 \
-            --set service.type=ClusterIP
+            --set service.spec.type=ClusterIP
             
       - name: Wait for Traefik
         run: |
