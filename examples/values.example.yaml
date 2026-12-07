@@ -3,7 +3,7 @@
 
 external-services:
   mongo:
-    host: mongo.example.com   # IPv4 address or DNS name
+    host: mongo.example.com   # DNS name (an IPv4 address does not work with Argo CD)
     port: 27017
   nats:
     host: nats.example.com

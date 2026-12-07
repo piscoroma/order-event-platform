@@ -26,13 +26,16 @@ ingress:
     traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
 
+# Host names, not IPs: Argo CD excludes EndpointSlice resources by default,
+# so the IP mode of the external-services chart would create an empty Service.
+# The names are resolved by the cluster DNS (homelab-infrastructure, CoreDNS).
 external-services:
   enabled: true
   mongo:
-    host: 192.168.1.175
+    host: mongo.homelab
     port: 27017
   nats:
-    host: 192.168.1.175
+    host: nats.homelab
     clientPort: 4222
     monitorPort: 8222
 

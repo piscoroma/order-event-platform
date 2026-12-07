@@ -51,6 +51,8 @@ helm upgrade --install order-event-platform charts/order-event-platform \
 
 `external-services.mongo.host` and `external-services.nats.host` are required and accept an IPv4 address or a DNS name.
 
+> **Argo CD:** use DNS names. Argo CD excludes `Endpoints` and `EndpointSlice` resources by default, so with an IPv4 address the Service is created without endpoints and the pods cannot reach MongoDB or NATS. Helm and `kubectl` are not affected.
+
 Images are pulled from `ghcr.io/piscoroma/<service>`. The default tag is `latest`; pin a `sha-xxxxxxx` tag in your values for reproducible installs.
 
 ### 3. Verify
