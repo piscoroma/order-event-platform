@@ -1,6 +1,16 @@
 name: Bootstrap Test
 
 on:
+  # Runs when the bootstrap or the MongoDB/NATS test environment it uses
+  # changes (or this workflow), and can still be started by hand.
+  push:
+    branches:
+      - main
+    paths:
+      - bootstrap.sh
+      - dev/**
+      - .github/workflows/bootstrap-test.yml
+
   workflow_dispatch:
 
 jobs:
