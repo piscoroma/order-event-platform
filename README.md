@@ -1,6 +1,6 @@
 ## Installing on your cluster
 
-The Helm chart in `infra/k8s/platform` installs **auth-service** and **inventory-service**. It does not install MongoDB, NATS or any observability stack: you bring them.
+The Helm chart in `charts/order-event-platform` installs **auth-service** and **inventory-service**. It does not install MongoDB, NATS or any observability stack: you bring them.
 
 ### Prerequisites
 
@@ -10,7 +10,7 @@ The Helm chart in `infra/k8s/platform` installs **auth-service** and **inventory
 * **NATS** with JetStream enabled.
 * `mongosh`, `openssl` and `kubectl` on the machine running `bootstrap.sh`.
 
-For a local MongoDB and NATS you can use `infra/local/compose.yaml` (run `./infra/local/mongo/keyfile-generator.sh` first, then `docker compose -f infra/local/compose.yaml up -d`).
+For a local MongoDB and NATS you can use `dev/compose.yaml` (development only: run `./dev/keyfile-generator.sh` first, then `docker compose --env-file dev/.env -f dev/compose.yaml up -d`; copy `dev/.env.example` to `dev/.env` and set the password).
 
 The chart uses the `order-event-platform` namespace: the services reach the dependencies as `mongo.order-event-platform` and `nats.order-event-platform`.
 
@@ -29,13 +29,22 @@ export NATS_HOST=nats.example.com
 
 It creates in the `order-event-platform` namespace: `auth-service-db-secret`, `inventory-service-db-secret`, `auth-service-jwt-private-key-secret` and the `jwt-public-key` ConfigMap. Generated credentials are stored in `.bootstrap-secrets/` (ignored by Git).
 
+If you manage Secrets yourself, the chart expects:
+
+| Resource | Keys |
+|---|---|
+| Secret `auth-service-db-secret` | `MONGO_USERNAME`, `MONGO_PASSWORD` (database `auth_db`) |
+| Secret `inventory-service-db-secret` | `MONGO_USERNAME`, `MONGO_PASSWORD` (database `inventory_db`) |
+| Secret `auth-service-jwt-private-key-secret` | `private.pem` (EC P-256 private key) |
+| ConfigMap `jwt-public-key` | `public.pem` |
+
 ### 2. Install the chart
 
 Copy `examples/values.example.yaml`, set your MongoDB/NATS addresses and ingress, then:
 
 ```bash
-helm dependency update infra/k8s/platform
-helm upgrade --install order-event-platform infra/k8s/platform \
+helm dependency update charts/order-event-platform
+helm upgrade --install order-event-platform charts/order-event-platform \
   --namespace order-event-platform \
   -f my-values.yaml
 ```
@@ -51,17 +60,27 @@ kubectl get pods -n order-event-platform
 helm list -n order-event-platform
 ```
 
+### Repository layout
+
+```text
+charts/order-event-platform/   Helm chart (umbrella) with its subcharts
+deploy/                        values per environment (kind, k3s) and Grafana dashboards
+dev/                           MongoDB and NATS for local development and CI
+examples/                      Argo CD Application and example values
+services/ shared/ tests/       application code
+```
+
 ### Installing with Argo CD
 
 `examples/argocd-application.yaml` is an Application that installs the chart from this repository with values kept in your own GitOps repository.
 
 ### Optional: Prometheus metrics
 
-With the Prometheus Operator installed, set `serviceMonitor.enabled: true`. Grafana dashboards are in `infra/k8s/observability/grafana/dashboards`.
+With the Prometheus Operator installed, set `serviceMonitor.enabled: true`. Grafana dashboards are in `deploy/grafana-dashboards`.
 
 ### The author's deployment
 
-The author's homelab follows the `main` branch through Argo CD. The CD workflow (manual trigger) builds and tests the images on kind, pushes them to GHCR and writes the new tags to `infra/k8s/platform/values-k3s.yaml`. The Application and the cluster components live in [homelab-infrastructure](https://github.com/piscoroma/homelab-infrastructure). You do not need `values-k3s.yaml`.
+The author's homelab follows the `main` branch through Argo CD. The CD workflow (manual trigger) builds and tests the images on kind, pushes them to GHCR and writes the new tags to `deploy/values-k3s.yaml`. The Application and the cluster components live in [homelab-infrastructure](https://github.com/piscoroma/homelab-infrastructure). You do not need `values-k3s.yaml`.
 
 ## Tests
 

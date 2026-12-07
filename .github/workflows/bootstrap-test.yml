@@ -41,12 +41,12 @@ jobs:
       # ---------------------------------------------------------------------
 
       - name: Generate MongoDB keyfile
-        run: ./infra/local/mongo/keyfile-generator.sh
+        run: ./dev/keyfile-generator.sh
 
       - name: Start MongoDB and NATS
         run: |
           docker compose \
-            -f infra/local/compose.yaml \
+            -f dev/compose.yaml \
             up -d
 
       - name: Wait for MongoDB
@@ -67,7 +67,7 @@ jobs:
 
           echo "MongoDB did not become ready."
           docker compose \
-            -f infra/local/compose.yaml \
+            -f dev/compose.yaml \
             logs mongodb
 
           exit 1
@@ -90,7 +90,7 @@ jobs:
 
           echo "NATS did not become ready."
           docker compose \
-            -f infra/local/compose.yaml \
+            -f dev/compose.yaml \
             logs nats
 
           exit 1
@@ -188,5 +188,5 @@ jobs:
         if: failure()
         run: |
           docker compose \
-            -f infra/local/compose.yaml \
+            -f dev/compose.yaml \
             logs

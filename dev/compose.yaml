@@ -1,6 +1,8 @@
+# MongoDB (replica set, auth) and NATS (JetStream) for local development and
+# the bootstrap test. Not for production: see the README.
 services:
   mongodb:
-    image: mongo:7.0
+    image: mongo:7.0.48
     command:
       - mongod
       - --replSet
@@ -16,21 +18,9 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN_PASSWORD:?MONGO_ADMIN_PASSWORD is required}
     volumes:
       - mongodb-data:/data/db
-      - ./mongo/mongo-keyfile:/etc/mongo-keyfile:ro
+      - ./mongo-keyfile:/etc/mongo-keyfile:ro
     healthcheck:
-      test:
-        [
-          "CMD",
-          "mongosh",
-          "--username",
-          "admin",
-          "--password",
-          "qwe123",
-          "--authenticationDatabase",
-          "admin",
-          "--eval",
-          "db.adminCommand('ping')"
-        ]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 }).ok"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -39,7 +29,7 @@ services:
       - infra
 
   nats:
-    image: nats:2.10-alpine
+    image: nats:2.15.3-alpine
     command:
       - "-js"
       - "-sd"

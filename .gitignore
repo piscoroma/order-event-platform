@@ -145,12 +145,12 @@ vite.config.ts.timestamp-*
 
 *.pem
 
-infra/k8s/helm/secrets
-infra/k8s/certs
+charts/order-event-platform/secrets
+deploy/certs
 
 tests/e2e/playwright-report
 tests/e2e/test-results
 
 .bootstrap-secrets/
-infra/local/.env
-infra/local/mongo/mongo-keyfile
+dev/.env
+dev/mongo-keyfile

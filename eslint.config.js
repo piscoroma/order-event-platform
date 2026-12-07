@@ -6,7 +6,9 @@ module.exports = [
    {
       ignores: [
          "**/node_modules/**",
-         "infra/**"
+         "charts/**",
+         "deploy/**",
+         "dev/**"
       ]
    },
    
