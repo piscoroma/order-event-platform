@@ -1,4 +1,41 @@
-## Installing on your cluster
+# Order Event Platform
+
+An event-driven order platform made of two Node.js microservices:
+
+- **auth-service** authenticates users and issues JWTs (EC P-256 keys).
+- **inventory-service** manages the inventory and processes order events.
+
+The services persist their data in **MongoDB** and exchange events through **NATS JetStream**. They are packaged as container images (`ghcr.io/piscoroma/<service>`) and deployed with a Helm chart.
+
+## Architecture
+
+```text
+                    ┌──────────┐
+                    │  Client  │
+                    └────┬─────┘
+                         ▼
+                    ┌──────────┐
+                    │ Ingress  │
+                    └────┬─────┘
+              ┌──────────┴──────────┐
+              ▼                     ▼
+      ┌──────────────┐      ┌──────────────────┐
+      │ auth-service │      │ inventory-service│
+      └──────┬───────┘      └────────┬─────────┘
+             │                       │
+             └───────────┬───────────┘
+                         ▼
+              ┌────────────┐   ┌────────────┐
+              │  MongoDB   │   │    NATS    │
+              │ (external) │   │ (external) │
+              └────────────┘   └────────────┘
+
+      Prometheus scrapes /metrics from both services (optional)
+```
+
+The chart installs **only the two services**. MongoDB, NATS, the ingress controller and the observability stack (Prometheus, Grafana, Loki) are not part of it: you bring them, as described below.
+
+## Installation
 
 The Helm chart in `charts/order-event-platform` installs **auth-service** and **inventory-service**. It does not install MongoDB, NATS or any observability stack: you bring them.
 
@@ -62,7 +99,15 @@ kubectl get pods -n order-event-platform
 helm list -n order-event-platform
 ```
 
-### Repository layout
+### Installing with Argo CD
+
+`examples/argocd-application.yaml` is an Application that installs the chart from this repository with values kept in your own GitOps repository.
+
+### The author's deployment
+
+The author's homelab follows the `main` branch through Argo CD. The CD workflow (manual trigger) builds and tests the images on kind, pushes them to GHCR and writes the new tags to `deploy/values-k3s.yaml`. The Application and the cluster components live in [homelab-infrastructure](https://github.com/piscoroma/homelab-infrastructure). You do not need `values-k3s.yaml`.
+
+## Repository layout
 
 ```text
 charts/order-event-platform/   Helm chart (umbrella) with its subcharts
@@ -72,127 +117,26 @@ examples/                      Argo CD Application and example values
 services/ shared/ tests/       application code
 ```
 
-### Installing with Argo CD
-
-`examples/argocd-application.yaml` is an Application that installs the chart from this repository with values kept in your own GitOps repository.
-
-### Optional: Prometheus metrics
-
-With the Prometheus Operator installed, set `serviceMonitor.enabled: true`. Grafana dashboards are in `deploy/grafana-dashboards`.
-
-### The author's deployment
-
-The author's homelab follows the `main` branch through Argo CD. The CD workflow (manual trigger) builds and tests the images on kind, pushes them to GHCR and writes the new tags to `deploy/values-k3s.yaml`. The Application and the cluster components live in [homelab-infrastructure](https://github.com/piscoroma/homelab-infrastructure). You do not need `values-k3s.yaml`.
-
-## Tests
-
-### Unit tests
-
-```bash
-npm run test
-```
-
-### Integration tests
-
-Integration tests use Docker and Testcontainers to provision the required dependencies.
-
-```bash
-npm run test:integration
-```
-
-### End-to-end tests
-
-```bash
-npm run test:e2e
-```
-
-## Architecture
-
-The platform is composed of the following components:
-
-- **auth-service** — authentication and authorization
-- **inventory-service** — inventory management
-- **MongoDB** — persistence
-- **NATS** — event-driven messaging
-- **Kubernetes** — container orchestration
-- **Helm** — Kubernetes package management
-- **Prometheus** — metrics collection
-- **Grafana** — monitoring and visualization
-
-### High-level architecture
-
-```text
-                              ┌──────────────┐
-                              │    Client    │
-                              └──────┬───────┘
-                                     │
-                                     ▼
-                              ┌──────────────┐
-                              │   Ingress    │
-                              └──────┬───────┘
-                                     │
-                         ┌───────────┴───────────┐
-                         │                       │
-                         ▼                       ▼
-                  ┌──────────────┐       ┌──────────────┐
-                  │ auth-service │       │ inventory-   │
-                  │              │       │   service    │
-                  └──────┬───────┘       └───────┬──────┘
-                         │                       │
-                         │                       │
-                         └───────────┬───────────┘
-                                     │
-                    ┌────────────────┼────────────────┐
-                    │                │                │
-                    ▼                ▼                ▼
-             ┌────────────┐   ┌────────────┐   ┌─────────────┐
-             │   MongoDB  │   │    NATS    │   │ Prometheus  │
-             │            │   │            │   │             │
-             └────────────┘   └────────────┘   └──────┬──────┘
-                                                      │
-                                                      ▼
-                                              ┌─────────────┐
-                                              │   Grafana   │
-                                              └─────────────┘
-
-                        
-```
-
 ## Observability
 
-The platform exposes application and infrastructure metrics through Prometheus and Grafana.
-
-The observability stack covers:
-
-- HTTP request metrics
-- Application metrics
-- NATS metrics
-- Service health and readiness
-- Kubernetes resource metrics
-- Log collector/aggregator
+Both services expose Prometheus metrics on `/metrics`, plus `/healthz` and `/readyz` for the probes. With the Prometheus Operator installed, set `serviceMonitor.enabled: true` to scrape them. Grafana dashboards are in `deploy/grafana-dashboards` (a `kustomization.yaml` turns them into ConfigMaps for the Grafana sidecar).
 
 ## Development
 
-Install dependencies:
-
 ```bash
 npm ci
+npm run dev          # both services (dev:auth / dev:inventory for one)
+npm run lint
 ```
 
-Run unit tests:
+### Tests
 
 ```bash
-npm run test
+npm run test               # unit tests
+npm run test:integration   # uses Docker and Testcontainers for MongoDB and NATS
+npm run test:e2e           # needs the platform running (the CD runs it on kind)
 ```
 
-Run integration tests:
+## License
 
-```bash
-npm run test:integration
-```
-
-Run end-to-end tests:
-
-```bash
-npm run test:e2e
-```
+[MIT](LICENSE)
