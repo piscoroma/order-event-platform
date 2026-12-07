@@ -1,13 +1,13 @@
 inventory-service:
   image:
-    tag: sha-d6ae4f1
+    tag: sha-4894955
     pullPolicy: IfNotPresent
 
 #  env:
 #    LOG_LEVEL: debug
 auth-service:
   image:
-    tag: sha-d6ae4f1
+    tag: sha-4894955
     pullPolicy: IfNotPresent
 
 #  env:
