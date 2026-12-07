@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 
+# Prepares what the application needs before it is deployed: MongoDB users,
+# the Kubernetes Secrets holding their credentials, and the JWT keys.
+#
+# Cluster components (observability, storage, Argo CD) are not handled here:
+# they are installed by the homelab-infrastructure repository.
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,9 +15,6 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # ---------------------------------------------------------------------------
 
 K8S_NAMESPACE="order-event-platform"
-STORAGE_NAMESPACE="storage"
-OBSERVABILITY_NAMESPACE="observability"
-GRAFANA_DASHBOARDS_DIR="${SCRIPT_DIR}/infra/k8s/observability/grafana/dashboards"
 
 MONGO_HOST="${MONGO_HOST:-127.0.0.1}"
 MONGO_PORT="${MONGO_PORT:-27017}"
@@ -413,64 +416,6 @@ check_nats() {
 }
 
 # ---------------------------------------------------------------------------
-# Application secrets
-# ---------------------------------------------------------------------------
-
-create_grafana_secret() {
-    local namespace="$OBSERVABILITY_NAMESPACE"
-    local name="grafana-admin"
-
-    if kubectl get secret "$name" \
-        -n "$namespace" \
-        >/dev/null 2>&1; then
-
-        echo "Secret $namespace/$name already exists. Skipping."
-        return
-    fi
-
-    local password
-    password="$(openssl rand -base64 32)"
-
-    kubectl create secret generic "$name" \
-        --namespace "$namespace" \
-        --from-literal=admin-user=admin \
-        --from-literal=admin-password="$password"
-
-    echo
-    echo "Created Grafana admin secret."
-    echo "Grafana username: admin"
-    echo "Grafana password: $password"
-    echo
-}
-
-create_minio_secret() {
-    local namespace="$STORAGE_NAMESPACE"
-    local name="minio-credentials"
-
-    if kubectl get secret "$name" \
-        -n "$namespace" \
-        >/dev/null 2>&1; then
-
-        echo "Secret $namespace/$name already exists. Skipping."
-        return
-    fi
-
-    local password
-    password="$(openssl rand -base64 32)"
-
-    kubectl create secret generic "$name" \
-        --namespace "$namespace" \
-        --from-literal=rootUser=minioadmin \
-        --from-literal=rootPassword="$password"
-
-    echo
-    echo "Created MinIO credentials secret."
-    echo "MinIO root user: minioadmin"
-    echo "MinIO root password: $password"
-    echo
-}
-
-# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -487,16 +432,8 @@ if [[ -z "$MONGO_ADMIN_PASSWORD" ]]; then
     error "MONGO_ADMIN_PASSWORD is required."
 fi
 
-log "Creating namespaces..."
-for namespace in \
-    "$K8S_NAMESPACE" \
-    "$OBSERVABILITY_NAMESPACE" \
-    "$STORAGE_NAMESPACE"
-do
-    kubectl get namespace "$namespace" \
-      >/dev/null 2>&1 ||
-      kubectl create namespace "$namespace"
-done
+kubectl get namespace "$K8S_NAMESPACE" >/dev/null 2>&1 ||
+    kubectl create namespace "$K8S_NAMESPACE"
 log "Using Kubernetes namespace '${K8S_NAMESPACE}'."
 
 # ---------------------------------------------------------------------------
@@ -556,24 +493,9 @@ apply_mongo_secret \
 ensure_jwt_keys
 
 # ---------------------------------------------------------------------------
-# Application secrets
-# ---------------------------------------------------------------------------
-
-create_grafana_secret
-create_minio_secret
-
-# ---------------------------------------------------------------------------
 # NATS
 # ---------------------------------------------------------------------------
 
 check_nats
-
-# ---------------------------------------------------------------------------
-# Grafana dashboards
-# ---------------------------------------------------------------------------
-
-log "Applying Grafana dashboards..."
-
-kubectl apply -k "$GRAFANA_DASHBOARDS_DIR"
 
 log "Bootstrap completed successfully."
