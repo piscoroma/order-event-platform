@@ -80,8 +80,26 @@ fi
 # MongoDB
 # ---------------------------------------------------------------------------
 
+url_encode() {
+    local LC_ALL=C
+    local input="$1" output="" char i
+
+    for ((i = 0; i < ${#input}; i++)); do
+        char="${input:i:1}"
+
+        case "$char" in
+            [a-zA-Z0-9.~_-]) output+="$char" ;;
+            *) output+="$(printf '%%%02X' "'$char")" ;;
+        esac
+    done
+
+    printf '%s' "$output"
+}
+
+# Note: mongosh only accepts the URI as an argument, so the admin credentials
+# are visible in the process list while the script runs.
 mongo_uri() {
-    echo "mongodb://${MONGO_ADMIN_USER}:${MONGO_ADMIN_PASSWORD}@${MONGO_HOST}:${MONGO_PORT}/admin?directConnection=true"
+    echo "mongodb://$(url_encode "$MONGO_ADMIN_USER"):$(url_encode "$MONGO_ADMIN_PASSWORD")@${MONGO_HOST}:${MONGO_PORT}/admin?directConnection=true"
 }
 
 mongo_shell() {
@@ -361,11 +379,13 @@ ensure_jwt_keys() {
 
     else
 
-        log "Generating JWT RSA private key..."
+        log "Generating JWT EC (P-256) private key..."
 
-        openssl genrsa \
+        openssl ecparam \
+            -name prime256v1 \
+            -genkey \
+            -noout \
             -out "$private_key_file" \
-            2048 \
             >/dev/null 2>&1
 
         chmod 600 "$private_key_file"
@@ -373,7 +393,7 @@ ensure_jwt_keys() {
 
     log "Generating JWT public key..."
 
-    openssl rsa \
+    openssl pkey \
         -in "$private_key_file" \
         -pubout \
         -out "$public_key_file" \
@@ -427,10 +447,6 @@ require_command timeout
 
 kubectl cluster-info >/dev/null 2>&1 || \
     error "Unable to connect to the Kubernetes cluster."
-
-if [[ -z "$MONGO_ADMIN_PASSWORD" ]]; then
-    error "MONGO_ADMIN_PASSWORD is required."
-fi
 
 kubectl get namespace "$K8S_NAMESPACE" >/dev/null 2>&1 ||
     kubectl create namespace "$K8S_NAMESPACE"

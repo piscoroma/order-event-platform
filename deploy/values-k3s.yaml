@@ -13,14 +13,7 @@ auth-service:
 #  env:
 #    LOG_LEVEL: debug
 
-jwt:
-  publicKeyConfigMap:
-    enabled: true
-    publicKey: |
-      -----BEGIN PUBLIC KEY-----
-      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEv3FnduktqWRsra4XQH5eFc+7ahXS
-      h2oMXSLC4y06xvKZZ+UKA2nQ0qXj+6uDl9vqy9Blrbse16SLTGnoxpJwdQ==
-      -----END PUBLIC KEY-----
+# The jwt-public-key ConfigMap is created by bootstrap.sh, not by the chart.
 
 ingress:
   enabled: true
