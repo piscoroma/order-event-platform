@@ -18,7 +18,7 @@ ingressRoute:
   enabled: false
 
 env:
-  NODE_ENV: test
+  NODE_ENV: production
   SHUTDOWN_TIMEOUT: 25000
   LOG_LEVEL: info
   MONGO_HOST: mongo.order-event-platform

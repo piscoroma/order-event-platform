@@ -24,6 +24,7 @@ jwt:
 
 ingress:
   enabled: true
+  className: traefik
   host: api.order-event-platform
   tls:
     enabled: true
@@ -44,3 +45,6 @@ external-services:
 
 test-dependencies:
   enabled: false
+
+serviceMonitor:
+  enabled: true

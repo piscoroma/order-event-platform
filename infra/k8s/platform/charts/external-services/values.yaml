@@ -1,8 +1,10 @@
+# Where the external dependencies are. "host" is required: an IPv4 address or
+# a DNS name reachable from the cluster.
 mongo:
-  host: 192.168.1.175
+  host: ""
   port: 27017
 
 nats:
-  host: 192.168.1.175
+  host: ""
   clientPort: 4222
   monitorPort: 8222

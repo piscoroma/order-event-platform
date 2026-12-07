@@ -1,27 +1,18 @@
-inventory-service:
-  image:
-    tag: sha-d6ae4f1
-    pullPolicy: IfNotPresent
-  env:
-    NODE_ENV: test
-    NATS_URL: "nats://nats.order-event-platform:4222"
-    MONGO_HOST: mongo.order-event-platform
-  
-auth-service:
-  image:
-    tag: sha-d6ae4f1
-    pullPolicy: IfNotPresent
-  env:
-    NODE_ENV: test
-    MONGO_HOST: mongo.order-event-platform
-      
+# Defaults for installing the platform on any cluster.
+#
+# MongoDB and NATS are NOT installed by this chart: set external-services.*
+# to point at yours (see the README). Image tags default to "latest"; the
+# environment files (values-k3s.yaml, values-kind.yaml) override what differs.
+
 jwt:
+  # When false, create the "jwt-public-key" ConfigMap yourself (bootstrap.sh does).
   publicKeyConfigMap:
     enabled: false
 
 ingress:
   enabled: true
-  className: traefik
+  # Empty means the cluster's default IngressClass.
+  className: ""
   host: "api.order-event-platform"
   annotations: {}
   tls:
@@ -30,12 +21,21 @@ ingress:
   paths:
     auth: /auth
     inventory: /inventory
-    
+
+# Requires the Prometheus Operator CRDs.
 serviceMonitor:
-  enabled: true
+  enabled: false
 
 external-services:
-  enabled: false
-    
-test-dependencies:
   enabled: true
+  mongo:
+    host: ""
+    port: 27017
+  nats:
+    host: ""
+    clientPort: 4222
+    monitorPort: 8222
+
+# In-cluster MongoDB and NATS for tests only (kind).
+test-dependencies:
+  enabled: false

@@ -1,8 +1,14 @@
+{{- /*
+  The host may be an IPv4 address (EndpointSlice) or a DNS name (ExternalName).
+  Either way pods reach the dependency as "mongo" / "nats" in this namespace.
+*/ -}}
+{{- $host := required "external-services.mongo.host is required (address of MongoDB)" .Values.mongo.host }}
 apiVersion: v1
 kind: Service
 metadata:
   name: mongo
 spec:
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $host }}
   ports:
     - name: mongodb
       port: {{ .Values.mongo.port }}
@@ -21,4 +27,8 @@ ports:
     port: {{ .Values.mongo.port }}
 endpoints:
   - addresses:
-      - {{ .Values.mongo.host }}
+      - {{ $host }}
+{{- else }}
+  type: ExternalName
+  externalName: {{ $host }}
+{{- end }}

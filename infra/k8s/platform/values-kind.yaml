@@ -14,8 +14,9 @@ auth-service:
   seed:
     enabled: true
 
-ingress: 
+ingress:
   enabled: true
+  className: traefik
   host: api.order-event-platform
   tls:
     enabled: true
@@ -26,3 +27,9 @@ ingress:
     
 serviceMonitor:
   enabled: false
+
+external-services:
+  enabled: false
+
+test-dependencies:
+  enabled: true

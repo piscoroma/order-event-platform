@@ -1,8 +1,10 @@
+{{- $host := required "external-services.nats.host is required (address of NATS)" .Values.nats.host }}
 apiVersion: v1
 kind: Service
 metadata:
   name: nats
 spec:
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" $host }}
   ports:
     - name: client
       port: {{ .Values.nats.clientPort }}
@@ -28,4 +30,8 @@ ports:
     port: {{ .Values.nats.monitorPort }}
 endpoints:
   - addresses:
-      - {{ .Values.nats.host }}
+      - {{ $host }}
+{{- else }}
+  type: ExternalName
+  externalName: {{ $host }}
+{{- end }}
