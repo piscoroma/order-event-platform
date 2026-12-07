@@ -23,5 +23,9 @@
       "eslint": "^10.6.0",
       "eslint-plugin-n": "^18.2.1",
       "globals": "^17.7.0"
+   },
+   "overrides": {
+      "glob": "^14.0.8",
+      "minimatch": "^11.0.10"
    }
 }
