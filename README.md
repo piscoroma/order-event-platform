@@ -121,6 +121,11 @@ services/ shared/ tests/       application code
 
 Both services expose Prometheus metrics on `/metrics`, plus `/healthz` and `/readyz` for the probes. With the Prometheus Operator installed, set `serviceMonitor.enabled: true` to scrape them. Grafana dashboards are in `deploy/grafana-dashboards` (a `kustomization.yaml` turns them into ConfigMaps for the Grafana sidecar).
 
+The dashboards assume two things from your cluster:
+
+- **Metrics:** a Prometheus datasource scraping the services (the `namespace`, `container` and `pod` labels are added by the `ServiceMonitor`).
+- **Logs:** a Loki datasource with streams labelled `namespace` and `container`, and JSON log lines (the services log `level`, `message`, `correlationId` and `statusCode`). Those labels are not added by default: your log collector (Grafana Alloy, Promtail) must create them with a Kubernetes relabeling rule, mapping `__meta_kubernetes_namespace` to `namespace` and `__meta_kubernetes_pod_container_name` to `container`.
+
 ## Development
 
 ```bash
