@@ -1,0 +1,34 @@
+# Example Argo CD Application. Copy it to your GitOps repository and adapt it.
+# It installs the chart straight from this repository with your own values
+# (see values.example.yaml): the image tags and the MongoDB/NATS addresses
+# come from your values, not from the ones used by the author's homelab.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: order-event-platform
+  namespace: argocd
+spec:
+  project: default
+
+  sources:
+    - repoURL: https://github.com/piscoroma/order-event-platform.git
+      targetRevision: main
+      path: infra/k8s/platform
+      helm:
+        valueFiles:
+          - $values/order-event-platform/values.yaml
+    # Your own repository holding values.yaml (a copy of values.example.yaml).
+    - repoURL: https://github.com/YOUR-USER/YOUR-GITOPS-REPO.git
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: order-event-platform
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

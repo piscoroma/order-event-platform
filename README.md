@@ -1,148 +1,67 @@
-## Kubernetes installation
+## Installing on your cluster
 
-The repository provides an `install.sh` script to install the complete Kubernetes environment using Helm.
+The Helm chart in `infra/k8s/platform` installs **auth-service** and **inventory-service**. It does not install MongoDB, NATS or any observability stack: you bring them.
 
-The installation includes:
+### Prerequisites
 
-* Order Event Platform services;
-* Prometheus;
-* Grafana;
-* Loki;
-* Grafana Alloy;
-* MinIO.
+* A Kubernetes cluster, `kubectl` and `helm` (3.x).
+* An ingress controller, if you want to expose the API.
+* **MongoDB** as a replica set (default name `rs0`) with authentication enabled. The members must advertise an address that pods can resolve and reach.
+* **NATS** with JetStream enabled.
+* `mongosh`, `openssl` and `kubectl` on the machine running `bootstrap.sh`.
 
-The components are installed as separate Helm releases in the following namespaces:
+For a local MongoDB and NATS you can use `infra/local/compose.yaml` (run `./infra/local/mongo/keyfile-generator.sh` first, then `docker compose -f infra/local/compose.yaml up -d`).
 
-* `order-event-platform` — application services;
-* `observability` — Prometheus, Grafana, Loki and Alloy;
-* `storage` — MinIO.
+The chart uses the `order-event-platform` namespace: the services reach the dependencies as `mongo.order-event-platform` and `nats.order-event-platform`.
 
-### 1. Configure environment variables
+### 1. Prepare MongoDB users, Secrets and JWT keys
 
-Copy the example environment file:
+`bootstrap.sh` creates the application users in MongoDB, then the Kubernetes Secrets and the JWT key pair. It is idempotent.
 
 ```bash
-cp infra/local/.env.example infra/local/.env
-```
-
-Edit `infra/local/.env` if necessary.
-
-### 2. Generate the MongoDB keyfile
-
-Generate the MongoDB internal authentication keyfile:
-
-./infra/local/mongo/keyfile-generator.sh
-
-The script generates the keyfile only if it does not already exist.
-
-The keyfile is required by MongoDB replica-set internal authentication and is intentionally excluded from Git. MongoDB requires the keyfile to have restricted permissions and to be accessible by the user running mongod.
-
-The generated keyfile is ignored by Git.
-
-### 3. Start MongoDB and NATS
-
-For a local installation, start MongoDB and NATS using Docker Compose:
-
-```bash
-docker compose \
-  -f infra/local/compose.yaml \
-  up -d
-```
-
-Check their status:
-
-```bash
-docker compose \
-  -f infra/local/compose.yaml \
-  ps
-```
-
-If MongoDB and NATS are already available in an external environment, this step is not required. Configure the corresponding connection parameters before running the bootstrap.
-
-### 4. Bootstrap the platform
-
-Before installing the Helm releases, run `bootstrap.sh` to prepare the Kubernetes environment and configure the external infrastructure.
-
-Export the variables from `.env`:
-
-```bash
-set -a
-source infra/local/.env
-set +a
-```
-
-Then run:
-
-```bash
+export MONGO_HOST=mongo.example.com
+export MONGO_RS_HOST=mongo.example.com:27017   # member address, needed to initialize a new replica set
+export MONGO_ADMIN_USER=admin
+export MONGO_ADMIN_PASSWORD='...'
+export NATS_HOST=nats.example.com
 ./bootstrap.sh
 ```
 
-The bootstrap script:
+It creates in the `order-event-platform` namespace: `auth-service-db-secret`, `inventory-service-db-secret`, `auth-service-jwt-private-key-secret` and the `jwt-public-key` ConfigMap. Generated credentials are stored in `.bootstrap-secrets/` (ignored by Git).
 
-* initializes the MongoDB replica set if necessary;
-* waits for a MongoDB PRIMARY;
-* creates the application MongoDB users;
-* creates the required Kubernetes Secrets;
-* generates or restores the JWT key pair;
-* creates the JWT public-key ConfigMap;
-* verifies NATS connectivity.
+### 2. Install the chart
 
-The bootstrap script is idempotent and can safely be executed again.
-
-### 5. Install the Kubernetes environment
-
-Once the bootstrap has completed successfully, run:
+Copy `examples/values.example.yaml`, set your MongoDB/NATS addresses and ingress, then:
 
 ```bash
-./install.sh
+helm dependency update infra/k8s/platform
+helm upgrade --install order-event-platform infra/k8s/platform \
+  --namespace order-event-platform \
+  -f my-values.yaml
 ```
 
-The installer:
+`external-services.mongo.host` and `external-services.nats.host` are required and accept an IPv4 address or a DNS name.
 
-1. configures the required Helm repositories;
-2. creates the required Kubernetes namespaces;
-3. installs MinIO;
-4. installs Loki;
-5. installs Grafana Alloy;
-6. installs Grafana;
-7. installs the kube-prometheus-stack;
-8. installs the Order Event Platform Helm chart.
+Images are pulled from `ghcr.io/piscoroma/<service>`. The default tag is `latest`; pin a `sha-xxxxxxx` tag in your values for reproducible installs.
 
-All Helm chart versions are explicitly pinned by the installer.
-
-The default `values.yaml` files already included in the project are used by the installer, so no additional values file is required for a standard installation.
-
-### 6. Verify the installation
-
-Check the application workloads:
+### 3. Verify
 
 ```bash
-kubectl get pods \
-  -n order-event-platform
+kubectl get pods -n order-event-platform
+helm list -n order-event-platform
 ```
 
-Check the observability stack:
+### Installing with Argo CD
 
-```bash
-kubectl get pods \
-  -n observability
-```
+`examples/argocd-application.yaml` is an Application that installs the chart from this repository with values kept in your own GitOps repository.
 
-Check MinIO:
+### Optional: Prometheus metrics
 
-```bash
-kubectl get pods \
-  -n storage
-```
+With the Prometheus Operator installed, set `serviceMonitor.enabled: true`. Grafana dashboards are in `infra/k8s/observability/grafana/dashboards`.
 
-Check all Helm releases:
+### The author's deployment
 
-```bash
-helm list -A
-```
-
-The installation is complete when the deployed workloads have reached their expected ready state.
-
+The author's homelab follows the `main` branch through Argo CD. The CD workflow (manual trigger) builds and tests the images on kind, pushes them to GHCR and writes the new tags to `infra/k8s/platform/values-k3s.yaml`. The Application and the cluster components live in [homelab-infrastructure](https://github.com/piscoroma/homelab-infrastructure). You do not need `values-k3s.yaml`.
 
 ## Tests
 

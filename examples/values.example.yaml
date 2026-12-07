@@ -1,0 +1,30 @@
+# Minimal values to install the platform on your cluster.
+# MongoDB and NATS are not part of the chart: they must exist already.
+
+external-services:
+  mongo:
+    host: mongo.example.com   # IPv4 address or DNS name
+    port: 27017
+  nats:
+    host: nats.example.com
+    clientPort: 4222
+    monitorPort: 8222
+
+ingress:
+  className: nginx            # or traefik; empty = default IngressClass
+  host: api.example.com
+  # tls:
+  #   enabled: true
+  #   secretName: api-tls
+
+# Pin a release instead of following "latest":
+# inventory-service:
+#   image:
+#     tag: sha-xxxxxxx
+# auth-service:
+#   image:
+#     tag: sha-xxxxxxx
+
+# Only with the Prometheus Operator installed:
+# serviceMonitor:
+#   enabled: true
