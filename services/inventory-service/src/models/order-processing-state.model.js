@@ -2,10 +2,10 @@ const mongoose = require('mongoose');
 
 const orderProcessingStateSchema = new mongoose.Schema(
    {
-      orderId: { type: String, required: true, unique: true, index: true },
+      orderId: { type: String, required: true, unique: true },
       status: {
          type: String,
-         enum: ['processing', 'done', 'failed'],
+         enum: ['processing', 'done', 'failed', 'cancelled'],
          required: true,
       },
    },

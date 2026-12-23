@@ -1,5 +1,6 @@
 const createNatsClient = require('@order-event-platform/shared/messaging/nats');
 const createOrderConsumer = require('../../src/messaging/order.consumer');
+const createOutboxPublisher = require('../../src/messaging/outbox.publisher');
 const { startNatsContainer } = require('../utils/nats_testcontainer');
 const { mockLogger } = require('../utils/mock_logger');
 const { waitFor } = require('../utils/wait_for');
@@ -30,13 +31,12 @@ describe('orderConsumer (integration)', () => {
       inventoryService = {
          isProcessed: jest.fn().mockResolvedValue(false),
          markProcessing: jest.fn().mockResolvedValue(),
-         reserveItems: jest.fn().mockResolvedValue({ reservationId: 'r1' }),
-         markDone: jest.fn().mockResolvedValue(),
-         markFailed: jest.fn().mockResolvedValue(),
+         reserveItems: jest.fn().mockResolvedValue(),
+         failReservation: jest.fn().mockResolvedValue(),
          resetProcessing: jest.fn().mockResolvedValue(),
+         recordInvalidPayload: jest.fn(),
          getStatus: jest.fn(),
          releaseItems: jest.fn().mockResolvedValue(),
-         markCancelled: jest.fn().mockResolvedValue(),
       };
 
       natsMetrics = {
@@ -59,16 +59,17 @@ describe('orderConsumer (integration)', () => {
       try { await jsm.streams.purge('INVENTORY'); } catch { { /* stream already missing, ignore it */}}
    });
 
-   test('order.created valid: reserve item and publish on inventory.reserver', async () => {
+   test('order.created valid: reserve item and the order is processed', async () => {
       await natsClient.getJs().publish(
          'order.created',
          JSON.stringify({ orderId: 'ord-1', items: [{ sku: 'A', qty: 2 }] })
       );
 
-      await waitFor(() => inventoryService.markDone.mock.calls.length > 0);
+      await waitFor(() => inventoryService.reserveItems.mock.calls.length > 0);
 
-      expect(inventoryService.reserveItems).toHaveBeenCalledWith([{ sku: 'A', qty: 2 }]);
-      expect(inventoryService.markDone).toHaveBeenCalledWith('ord-1');
+      expect(inventoryService.reserveItems).toHaveBeenCalledWith(
+         'ord-1', [{ sku: 'A', qty: 2 }]
+      );
    });
 
    test('order.created with an invalid payload: publish on inventory.reservation.failed without calling inventoryService', async () => {
@@ -98,7 +99,7 @@ describe('orderConsumer (integration)', () => {
       expect(inventoryService.reserveItems).not.toHaveBeenCalled();
    });
 
-   test('order.cancelled with status "done": release items and publish on inventory.released', async () => {
+   test('order.cancelled with status "done": release the items', async () => {
       inventoryService.getStatus.mockResolvedValue('done');
 
       await natsClient.getJs().publish(
@@ -106,10 +107,11 @@ describe('orderConsumer (integration)', () => {
          JSON.stringify({ orderId: 'ord-3', items: [{ sku: 'B', qty: 1 }] })
       );
 
-      await waitFor(() => inventoryService.markCancelled.mock.calls.length > 0);
+      await waitFor(() => inventoryService.releaseItems.mock.calls.length > 0);
 
-      expect(inventoryService.releaseItems).toHaveBeenCalledWith([{ sku: 'B', qty: 1 }]);
-      expect(inventoryService.markCancelled).toHaveBeenCalledWith('ord-3');
+      expect(inventoryService.releaseItems).toHaveBeenCalledWith(
+         'ord-3', [{ sku: 'B', qty: 1 }]
+      );
    });
 
    test('order.created with non-retryable error: missing nak, mark as failed', async () => {
@@ -120,8 +122,34 @@ describe('orderConsumer (integration)', () => {
          JSON.stringify({ orderId: 'ord-4', items: [{ sku: 'C', qty: 1 }] })
       );
 
-      await waitFor(() => inventoryService.markFailed.mock.calls.length > 0);
+      await waitFor(() => inventoryService.failReservation.mock.calls.length > 0);
 
-      expect(inventoryService.markFailed).toHaveBeenCalledWith('ord-4');
+      expect(inventoryService.failReservation).toHaveBeenCalledWith(
+         'ord-4', expect.any(Error)
+      );
+   });
+
+   test('outbox publisher: publish on JetStream and discard duplicates', async () => {
+      const event = {
+         eventId: 'evt-1', eventType: 'inventory.reserved',
+         orderId: 'ord-5', payload: { orderId: 'ord-5' }
+      };
+      // the same event claimed twice, as after a crash before markPublished
+      const outboxRepository = {
+         claimNext: jest.fn()
+            .mockResolvedValueOnce(event)
+            .mockResolvedValueOnce(event)
+            .mockResolvedValue(null),
+         markPublished: jest.fn().mockResolvedValue(),
+      };
+      const publisher = createOutboxPublisher(
+         { natsClient, outboxRepository, logger: mockLogger }
+      );
+
+      await publisher.publishPending();
+
+      const info = await natsClient.getJsm().streams.info('INVENTORY');
+      expect(info.state.messages).toBe(1);
+      expect(outboxRepository.markPublished).toHaveBeenCalledWith('evt-1');
    });
 });

@@ -8,6 +8,7 @@ async function start() {
    const mongoClient = container.resolve('mongoClient');
    const natsClient = container.resolve('natsClient');
    const orderConsumer = container.resolve('orderConsumer');
+   const outboxPublisher = container.resolve('outboxPublisher');
    const configServer = container.resolve('configServer');
 
    const PORT = configServer.port;
@@ -25,10 +26,9 @@ async function start() {
          ['order.created', 'order.confirmed', 'order.failed']
       );
 
-      orderConsumer.start().catch((err) => {
-         logger.error('Order consumer crashed', { error: err.message });
-         process.exit(1);
-      });
+      // Awaited: it creates the INVENTORY stream the publisher needs.
+      await orderConsumer.start();
+      outboxPublisher.start();
 
       const app = createApp({ 
          inventoryRoutes: container.resolve('inventoryRoutes'),
@@ -82,6 +82,12 @@ async function start() {
          await shutdownComponent(
             'Order consumer', 
             () => orderConsumer.stop(), 
+            logger
+         );
+
+         await shutdownComponent(
+            'Outbox publisher', 
+            () => outboxPublisher.stop(), 
             logger
          );
 

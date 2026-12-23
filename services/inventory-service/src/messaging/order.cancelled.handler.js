@@ -18,13 +18,7 @@ function createOrderCancelledHandler({ js, inventoryService, logger }) {
             return;
 
          case 'done':
-            await inventoryService.releaseItems(items);
-            await inventoryService.markCancelled(orderId);
-            await js.publish(
-               'inventory.released',
-               JSON.stringify({ orderId }),
-               { headers: buildHeaders() }
-            );
+            await inventoryService.releaseItems(orderId, items);
             msg.ack();
             return;
       }

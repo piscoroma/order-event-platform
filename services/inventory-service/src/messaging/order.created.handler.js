@@ -8,21 +8,23 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
 
    async function handle(msg, payload){
       if (!payload?.orderId || !Array.isArray(payload?.items) || payload.items.length === 0) {
-         logger.warn('Invalid payload, discarding message', { payload, orderId: payload.orderId });
+         logger.warn('Invalid payload, discarding message', { payload, orderId: payload?.orderId });
          await js.publish(
             'inventory.reservation.failed',
             JSON.stringify({ reason: "Invalid Payload", payload }),
             { headers: buildHeaders() }
          );
-         logger.info('Pub on inventory.reservation.failed', {orderId: payload.orderId});
+         inventoryService.recordInvalidPayload();
+         logger.info('Pub on inventory.reservation.failed', {orderId: payload?.orderId});
          msg.ack();
          return 'ack';
       }
       
       const orderId = payload.orderId;
-      const attempt = (msg.info.deliveryCount ?? 1) 
+      const attempt = msg.info.deliveryCount ?? 1;
 
       logger.info('An event order.created is arrived', {orderId, attempt});
+      
       if (await inventoryService.isProcessed(orderId)) {
          logger.info('Order already processed, skipping message', {orderId});
          msg.ack();
@@ -42,16 +44,7 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
 
       try {
          logger.info('Start processing order', {orderId});
-         const result = await inventoryService.reserveItems(payload.items);
-
-         await js.publish(
-            'inventory.reserved',
-            JSON.stringify({ orderId, ...result }),
-            { headers: buildHeaders() }
-         );
-         logger.info('Pub on inventory.reserved', {orderId});
-
-         await inventoryService.markDone(orderId);
+         await inventoryService.reserveItems(orderId, payload.items);
 
          msg.ack();
          return 'ack'
@@ -61,26 +54,27 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
             ['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(err.code) ||
             err.retryable === true;
 
-         logger.info('Order failed', {orderId, retryable});
+         logger.info(
+            'Reservation failed', 
+            {orderId, retryable, error: err.message}
+         );
 
          if (!retryable) {
             // Business failure
-            await js.publish(
-               'inventory.reservation.failed',
-               JSON.stringify({ orderId, reason: err.message }),
-               { headers: buildHeaders() }
-            );
-            logger.info('Pub on inventory.reservation.failed', {orderId});
-            await inventoryService.markFailed(orderId);
+            await inventoryService.failReservation(orderId, err);
+
             msg.ack();
             return 'ack'
          }
 
          // max retry reached, send DLQ
          if (attempt >= MAX_RETRIES) {
-            await publishDLQ(msg, payload, err, attempt);
-            logger.info('Pub on inventory.dlq', {orderId});
-            await inventoryService.markFailed(orderId);
+            await inventoryService.failReservation(
+               orderId, err,
+               { attempt, originalSubject: msg.subject }
+            );
+            logger.info('Max retries reached, order sent to DLQ', {orderId});
+
             msg.ack();
             return 'ack';
          }
@@ -90,20 +84,6 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
          msg.nak(getBackoffMs(attempt));
          return 'nak'
       }
-   }
-
-   async function publishDLQ(msg, payload, err, attempt) {
-      await js.publish(
-         'inventory.dlq',
-         JSON.stringify({
-            orderId: payload.orderId,
-            reason: err.message,
-            attempt,
-            timestamp: Date.now(),
-            originalSubject: msg.subject
-         }),
-         { headers: buildHeaders() }
-      );
    }
 
    return { handle };

@@ -48,8 +48,9 @@ function createOrderConsumer({ natsClient, inventoryService, logger, natsMetrics
          await jsm.streams.add({
             name: INVENTORY_STREAM,
             subjects: ['inventory.>'],
-            storage: 'memory',
+            storage: 'file',
             retention: 'limits',
+            max_age: 7 * 24 * 60 * 60 * 1e9, // 7 days in nanoseconds
          });
          logger.info('Stream created', { stream: INVENTORY_STREAM });
       }

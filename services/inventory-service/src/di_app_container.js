@@ -22,6 +22,8 @@ const createSystemController = require('./controllers/system.controller');
 const createInventoryRoutes = require('./routes/inventory.routes');
 const createSystemRoutes = require('./routes/system.routes');
 const createOrderConsumer = require('./messaging/order.consumer');
+const createOutboxPublisher = require('./messaging/outbox.publisher');
+const createOutboxRepository = require('./repositories/outbox.repository');
 
 const container = createContainer({
    injectionMode: InjectionMode.PROXY
@@ -67,6 +69,10 @@ container.register({
     // messaging
    natsClient: asFunction(createNatsClient).singleton(),
    orderConsumer: asFunction(createOrderConsumer).singleton(),
+   outboxPublisher: asFunction(createOutboxPublisher).singleton(),
+
+   // repositories
+   outboxRepository: asFunction(createOutboxRepository).singleton(),
 
    // service
    inventoryService: asFunction(createInventoryService).singleton(),

@@ -5,7 +5,9 @@ const OrderProcessingState = require('../models/order-processing-state.model');
 const { InsufficientStockError, AlreadyProcessingError } = require('../errors/inventory.errors');
 const { mongoRetryWithTransaction } = require('../mongo/mongo-retry');
 
-function createInventoryService({ logger, inventoryMetrics }) {
+function createInventoryService({ 
+   logger, inventoryMetrics, outboxRepository 
+}) {
 
    const {inventoryReservationsTotal, inventoryReleasesTotal} = inventoryMetrics;
 
@@ -19,80 +21,125 @@ function createInventoryService({ logger, inventoryMetrics }) {
       return item;
    }
 
-   async function reserveItems(items) {
+   async function reserveItems(orderId, items) {
       for (const { itemId, quantity } of items) {
          if (!itemId || quantity < 1) {
             throw new ValidationError(`Invalid item entry: ${itemId}`);
          }
       }
       
-      try {
-         const result = await mongoRetryWithTransaction(
-            async (session) => {
+      const result = await mongoRetryWithTransaction(
+         async (session) => {
 
-               let totalAmount = 0;
-               const reserved = [];
+            let totalAmount = 0;
+            const reserved = [];
 
-               for (const { itemId, quantity } of items) {
-                  
-                  const item = await Item
-                     .findById(itemId)
-                     .session(session);
-                  
-                  if (!item) 
-                     throw new NotFoundError('Item', itemId);
-                  
-                  if (item.stock < quantity) {
-                     throw new InsufficientStockError(
-                        item.name, quantity, item.stock
-                     );
-                  }
-
-                  item.stock -= quantity;
-
-                  await item.save({ session });
-
-                  totalAmount += item.price * quantity;
-                  
-                  reserved.push({ 
-                     itemId, 
-                     name: item.name, 
-                     quantity, 
-                     unitPrice: item.price 
-                  });
+            for (const { itemId, quantity } of items) {
+               
+               const item = await Item
+                  .findById(itemId)
+                  .session(session);
+               
+               if (!item) 
+                  throw new NotFoundError('Item', itemId);
+               
+               if (item.stock < quantity) {
+                  throw new InsufficientStockError(
+                     item.name, quantity, item.stock
+                  );
                }
 
-               return { 
-                  reserved, 
-                  totalAmount: Math.round(totalAmount * 100) / 100 
-               };
+               item.stock -= quantity;
+
+               await item.save({ session });
+
+               totalAmount += item.price * quantity;
+               
+               reserved.push({ 
+                  itemId, 
+                  name: item.name, 
+                  quantity, 
+                  unitPrice: item.price 
+               });
             }
-         );
 
-         inventoryReservationsTotal.inc({
-            status: 'success',
-            reason: ''
-         });
+            const result = {
+               reserved,
+               totalAmount: Math.round(totalAmount * 100) / 100
+            }
 
-         logger.info('Stock reserved', result);
+            await OrderProcessingState.findOneAndUpdate(
+               { orderId },
+               { status: 'done' },
+               { session }
+            );
 
-         return result;
+            await outboxRepository.create({
+               eventId: crypto.randomUUID(),
+               eventType: 'inventory.reserved',
+               orderId,
+               payload: {
+                  orderId,
+                  ...result
+               }
+            }, { session });
 
-      } catch (err) {
-         inventoryReservationsTotal.inc({
-            status: 'failed',
-            reason: err.name
-         });
+            return result;
+         }
+      );
 
-         logger.warn('Reservation failed', {
-            error: err.message
-         });
+      inventoryReservationsTotal.inc({ status: 'success', reason: '' });
 
-         throw err;
-      }
+      logger.info('Stock reserved', result, {orderId});
+
+      return result;
    }
 
-   async function releaseItems(items) {
+   // dlq ({ attempt, originalSubject }) is passed when retries are exhausted:
+   // the DLQ event is then saved together with the failure.
+   async function failReservation(orderId, err, dlq){
+      await mongoRetryWithTransaction(async (session) => {
+            
+         await OrderProcessingState.findOneAndUpdate(
+            { orderId },
+            { status: 'failed' },
+            { session }
+         );
+
+         await outboxRepository.create({
+            eventId: crypto.randomUUID(),
+            eventType: 'inventory.reservation.failed',
+            orderId,
+            payload: { orderId, reason: err.message }
+         }, { session });
+
+         if (dlq) {
+            await outboxRepository.create({
+               eventId: crypto.randomUUID(),
+               eventType: 'inventory.dlq',
+               orderId,
+               payload: {
+                  orderId,
+                  reason: err.message,
+                  attempt: dlq.attempt,
+                  timestamp: Date.now(),
+                  originalSubject: dlq.originalSubject
+               }
+            }, { session });
+         }
+
+      });
+
+      // Outside the transaction, which may be retried.
+      inventoryReservationsTotal.inc({ status: 'failed', reason: err.name });
+   }
+
+   // An invalid order.created never reaches the database: only count it.
+   function recordInvalidPayload() {
+      inventoryReservationsTotal.inc({ status: 'failed', reason: 'InvalidPayload' });
+   }
+
+   async function releaseItems(orderId, items) {
       for (const { itemId, quantity } of items) {
          if (!itemId || quantity < 1) {
             throw new ValidationError(`Invalid item entry: ${itemId}`);
@@ -100,39 +147,47 @@ function createInventoryService({ logger, inventoryMetrics }) {
       }
 
       try {
-         await mongoRetryWithTransaction(
-            async (session) => {
+         await mongoRetryWithTransaction(async (session) => {
 
-               for (const { itemId, quantity } of items) {
-                  
-                  const item = await Item
-                     .findById(itemId)
-                     .session(session);
-                  
-                  if (!item) 
-                     throw new NotFoundError('Item', itemId);
-                  
-                  item.stock += quantity;
-                  
-                  await item.save({ session });
-               }
+            await OrderProcessingState.findOneAndUpdate(
+               { orderId },
+               { status: 'cancelled' },
+               { session }
+            );
+
+            // Restore the stock.
+            for (const { itemId, quantity } of items) {   
+               
+               const item = await Item
+                  .findById(itemId)
+                  .session(session);
+               
+               if (!item) 
+                  throw new NotFoundError('Item', itemId);
+               
+               item.stock += quantity;
+               
+               await item.save({ session });
             }
-         );
 
-         inventoryReleasesTotal.inc({
-            status: 'success',
-            reason: ''
+            await outboxRepository.create({
+               eventId: crypto.randomUUID(),
+               eventType: 'inventory.released',
+               orderId,
+               payload: { orderId }
+            }, { session });
+
          });
 
-         logger.info('Inventory released');
+         inventoryReleasesTotal.inc({ status: 'success', reason: '' });
+
+         logger.info('Inventory released', {orderId});
 
       } catch (err) {
-         inventoryReservationsTotal.inc({
-            status: 'failed',
-            reason: err.name
-         });
+         inventoryReleasesTotal.inc({ status: 'failed', reason: err.name });
 
-         logger.warn('Reservation failed', {
+         logger.warn('Inventory Release failed', {
+            orderId,
             error: err.message
          });
 
@@ -142,15 +197,12 @@ function createInventoryService({ logger, inventoryMetrics }) {
 
    // aggiorna stock manualmente (utile per test)
    async function updateItemStock(id, stock) {
-      const item = await Item.findByIdAndUpdate(id, { stock }, { new: true });
+      const item = await Item.findByIdAndUpdate(id, { stock }, { returnDocument: 'after' });
       if (!item) throw new NotFoundError('Item', id);
       logger.info('Stock updated', { itemId: item._id, newStock: item.stock });
       return item;
    }
 
-   // -------------------------
-   // IDEMPOTENCY
-   // -------------------------
    async function isProcessed(orderId) {
       const record = await OrderProcessingState.findOne({ orderId });
       return record?.status === 'done' || record?.status === 'failed' || record?.status === 'cancelled';
@@ -169,30 +221,6 @@ function createInventoryService({ logger, inventoryMetrics }) {
       }
    }
 
-   async function markDone(orderId) {
-      await OrderProcessingState.findOneAndUpdate(
-         { orderId },
-         { status: 'done' }
-      );
-      logger.debug('Order marked as done', { orderId });
-   }
-
-   async function markFailed(orderId) {
-      await OrderProcessingState.findOneAndUpdate(
-         { orderId },
-         { status: 'failed' }
-      );
-      logger.debug('Order marked as failed', { orderId });
-   }
-
-   async function markCancelled(orderId) {
-      await OrderProcessingState.findOneAndUpdate(
-         { orderId },
-         { status: 'cancelled' }
-      );
-      logger.debug('Order marked as cancelled', { orderId });
-   }
-
    async function resetProcessing(orderId) {
       await OrderProcessingState.deleteOne({ orderId });
    }
@@ -205,14 +233,13 @@ function createInventoryService({ logger, inventoryMetrics }) {
    return {
       listItems,
       getItem,
-      reserveItems,
-      releaseItems,
-      updateItemStock,
       isProcessed,
       markProcessing,
-      markDone,
-      markCancelled,
-      markFailed,
+      reserveItems,
+      failReservation,
+      releaseItems,
+      updateItemStock,
+      recordInvalidPayload,
       resetProcessing,
       getStatus
    };
