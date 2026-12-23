@@ -154,74 +154,62 @@ describe('releaseItems', () => {
       expect(updated.stock).toBe(10);
    });
 
-   test('raise NotFoundError if item is not found', async () => {
-      const item = await Item.create({
-         _id: new mongoose.Types.ObjectId(),
-         name: 'Widget',
-         stock: 10,
-         price: 5,
-      });
-      let updated;
+   test('release what was reserved, whatever the event says', async () => {
+      await createItem();
+      await reserve([{ itemId: 'item-1', quantity: 3 }]);
 
-      await reserve([
-         { itemId: item._id, quantity: 3 }
-      ]);
-      updated = await Item.findById(item._id);
-      expect(updated.stock).toBe(7);
+      await inventoryService.releaseItems(
+         'order-1', [{ itemId: 'item-1', quantity: 100 }]
+      );
 
-      const fakeItemId = item._id + "_fake"
+      expect(await stockOf()).toBe(10);
+   });
+
+   test('release without items in the event', async () => {
+      await createItem();
+      await reserve([{ itemId: 'item-1', quantity: 3 }]);
+
+      await inventoryService.releaseItems('order-1', undefined);
+
+      expect(await stockOf()).toBe(10);
+   });
+
+   test('raise NotFoundError if a reserved item no longer exists', async () => {
+      await createItem();
+      await reserve([{ itemId: 'item-1', quantity: 3 }]);
+      await Item.deleteOne({ _id: 'item-1' });
+
       await expect(
-         inventoryService.releaseItems('order-1', [{ itemId: fakeItemId, quantity: 3 }])
+         inventoryService.releaseItems('order-1', [])
       ).rejects.toThrow(NotFoundError);
-
-      const unchanged = await Item.findById(item._id);
-      expect(unchanged.stock).toBe(7); // verify that rollback worked
+      expect(await inventoryService.getStatus('order-1')).toBe('done');
    });
 
-   test('raise ValidationError if quantity is < 1', async () => {
-      const item = await Item.create({
-         _id: new mongoose.Types.ObjectId(),
-         name: 'Widget',
-         stock: 10,
-         price: 5,
+   describe('order without saved reserved items', () => {
+
+      beforeEach(async () => {
+         await createItem(7);
+         await OrderProcessingState.create({ orderId: 'order-1', status: 'done' });
       });
-      let updated;
 
-      await reserve([
-         { itemId: item._id, quantity: 3 }
-      ]);
-      updated = await Item.findById(item._id);
-      expect(updated.stock).toBe(7);
+      test('use the items of the event', async () => {
+         await inventoryService.releaseItems(
+            'order-1', [{ itemId: 'item-1', quantity: 3 }]
+         );
 
-      await expect(
-         inventoryService.releaseItems('order-1', [{ itemId: item._id, quantity: -1 }])
-      ).rejects.toThrow(ValidationError);
-
-      const unchanged = await Item.findById(item._id);
-      expect(unchanged.stock).toBe(7); // verify that rollback worked
-   });
-
-   test('raise ValidationError if itemId is not passed', async () => {
-      const item = await Item.create({
-         _id: new mongoose.Types.ObjectId(),
-         name: 'Widget',
-         stock: 10,
-         price: 5,
+         expect(await stockOf()).toBe(10);
       });
-      let updated;
 
-      await reserve([
-         { itemId: item._id, quantity: 3 }
-      ]);
-      updated = await Item.findById(item._id);
-      expect(updated.stock).toBe(7);
+      test.each([
+         [{ itemId: 'item-1', quantity: -1 }],
+         [{ quantity: 5 }]
+      ])('raise ValidationError for the item %o', async (item) => {
+         await expect(
+            inventoryService.releaseItems('order-1', [item])
+         ).rejects.toThrow(ValidationError);
+         expect(await stockOf()).toBe(7);
+      });
 
-      await expect(
-         inventoryService.releaseItems('order-1', [{ itemId: item._id, quantity: -1 }])
-      ).rejects.toThrow(ValidationError);
-      
-      const unchanged = await Item.findById(item._id);
-      expect(unchanged.stock).toBe(7); // verify that rollback worked
    });
 
 });

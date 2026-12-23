@@ -11,7 +11,12 @@ const orderProcessingStateSchema = new mongoose.Schema(
       // Timestamp of the current processing lease.
       lockedAt: { type: Date },
       // Temporary errors occurred while processing the order.
-      failures: { type: Number, default: 0 }
+      failures: { type: Number, default: 0 },
+      // What has actually been reserved: the source of truth for the release.
+      reservedItems: {
+         type: [{ _id: false, itemId: String, quantity: Number }],
+         default: undefined
+      }
    },
    { timestamps: true }
 );

@@ -57,6 +57,9 @@ handler -> service -> [transazione: stato + stock + outbox] -> publisher -> NATS
 - **Lease:** `tryStartProcessing` restituisce `acquired`, `done` o `busy`.
   Chi scrive deve presentare il proprio `lockedAt`; se non coincide, il service
   lancia `LeaseLostError` e la transazione viene annullata.
+- **Rilascio:** ripristina `reservedItems`, salvati nello stato alla
+  prenotazione, non gli articoli di `order.cancelled` (usati solo per gli
+  ordini prenotati prima che venissero salvati).
 - **`ack` significa "lavoro concluso"**, non "non me ne occupo io". Con `busy`
   o lease perso si fa `nak`: chi ha il lease potrebbe essere in crash.
 - **Tentativi:** la DLQ scatta al terzo errore temporaneo (`failures`), non

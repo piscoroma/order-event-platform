@@ -145,6 +145,14 @@ function createInventoryService({
                });
             }
 
+            await OrderProcessingState.updateOne(
+               { orderId },
+               { reservedItems: reserved.map(
+                  ({ itemId, quantity }) => ({ itemId, quantity })
+               ) },
+               { session }
+            );
+
             const result = {
                reserved,
                totalAmount: Math.round(totalAmount * 100) / 100
@@ -239,13 +247,9 @@ function createInventoryService({
       inventoryReservationsTotal.inc({ status: 'failed', reason: 'InvalidPayload' });
    }
 
-   async function releaseItems(orderId, items) {
-      for (const { itemId, quantity } of items) {
-         if (!itemId || quantity < 1) {
-            throw new ValidationError(`Invalid item entry: ${itemId}`);
-         }
-      }
-
+   // Releases what was reserved for the order. eventItems is used only for the
+   // orders reserved before the reserved items were saved.
+   async function releaseItems(orderId, eventItems) {
       try {
          const released = await mongoRetryWithTransaction(async (session) => {
 
@@ -280,6 +284,21 @@ function createInventoryService({
                throw new ValidationError(
                   `Cannot release order ${orderId} from state ${currentState?.status}`
                );
+            }
+
+            let items = state.reservedItems;
+
+            if (!items?.length) {
+               logger.warn('No reserved items saved, using the event ones', 
+                  { orderId }
+               );
+
+               for (const { itemId, quantity } of eventItems) {
+                  if (!itemId || quantity < 1) {
+                     throw new ValidationError(`Invalid item entry: ${itemId}`);
+                  }
+               }
+               items = eventItems;
             }
 
             // Only the done -> cancelled transition restores the stock.
