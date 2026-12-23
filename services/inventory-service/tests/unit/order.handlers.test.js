@@ -84,8 +84,40 @@ describe('order.created handler', () => {
       expect(msg.nak).toHaveBeenCalledWith(4000);
    });
 
-   test('send to DLQ at the third failure', async () => {
-      const { created, inventoryService } = setup({ failures: 2 });
+   test.each([
+      'MongoNetworkError', 'MongooseServerSelectionError', 'MongoServerError', 'Error'
+   ])('retry an error of type %s', async (name) => {
+      const { created, inventoryService } = setup();
+      inventoryService.reserveItems.mockRejectedValue(
+         Object.assign(new Error('unavailable'), { name })
+      );
+      const msg = createMsg();
+
+      await created.handle(msg, { orderId: 'o1', items });
+
+      expect(msg.nak).toHaveBeenCalledWith(2000);
+      expect(inventoryService.failReservation).not.toHaveBeenCalled();
+   });
+
+   test.each([
+      'InsufficientStockError', 'NotFoundError', 'ValidationError', 'CastError'
+   ])('fail at once on %s', async (name) => {
+      const { created, inventoryService } = setup();
+      inventoryService.reserveItems.mockRejectedValue(
+         Object.assign(new Error('refused'), { name })
+      );
+      const msg = createMsg();
+
+      await created.handle(msg, { orderId: 'o1', items });
+
+      expect(inventoryService.failReservation).toHaveBeenCalledWith(
+         'o1', lockedAt, expect.any(Error)
+      );
+      expect(msg.ack).toHaveBeenCalled();
+   });
+
+   test('send to DLQ at the fifth failure', async () => {
+      const { created, inventoryService } = setup({ failures: 4 });
       inventoryService.reserveItems.mockRejectedValue(timeout());
       const msg = createMsg();
 
@@ -93,7 +125,7 @@ describe('order.created handler', () => {
 
       expect(inventoryService.failReservation).toHaveBeenCalledWith(
          'o1', lockedAt, expect.any(Error),
-         { attempt: 3, originalSubject: 'order.created' }
+         { attempt: 5, originalSubject: 'order.created' }
       );
       expect(msg.ack).toHaveBeenCalled();
    });

@@ -2,7 +2,12 @@ const { buildHeaders, getBackoffMs } = require('@order-event-platform/shared/mes
 
 const { LeaseLostError } = require('../errors/inventory.errors');
 
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 5;
+// Errors that a retry can not fix. Any other error, a database one included,
+// is considered temporary.
+const DEFINITIVE_ERRORS = [
+   'InsufficientStockError', 'NotFoundError', 'ValidationError', 'CastError'
+];
 // Not shorter than the processing lease of the inventory service.
 const BUSY_RETRY_DELAY_MS = 30_000;
 
@@ -57,9 +62,7 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
             return 'nak';
          }
 
-         const retryable =
-            ['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(err.code) ||
-            err.retryable === true;
+         const retryable = !DEFINITIVE_ERRORS.includes(err.name);
 
          logger.info(
             'Reservation failed', 

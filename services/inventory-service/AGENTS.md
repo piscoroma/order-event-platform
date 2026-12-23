@@ -62,8 +62,11 @@ handler -> service -> [transazione: stato + stock + outbox] -> publisher -> NATS
   ordini prenotati prima che venissero salvati).
 - **`ack` significa "lavoro concluso"**, non "non me ne occupo io". Con `busy`
   o lease perso si fa `nak`: chi ha il lease potrebbe essere in crash.
-- **Tentativi:** la DLQ scatta al terzo errore temporaneo (`failures`), non
-  alla terza consegna. Le attese consumano consegne (`max_deliver: 20`).
+- **Errori:** sono definitivi solo quelli di business elencati in
+  `DEFINITIVE_ERRORS`; gli altri si ritentano. Un nuovo errore di business va
+  aggiunto all'elenco.
+- **Tentativi:** la DLQ scatta al quinto errore temporaneo (`failures`), non
+  alla quinta consegna. Le attese consumano consegne (`max_deliver: 20`).
 - **Ordine degli eventi:** per ogni `orderId` è pubblicabile solo il più
   vecchio evento non inviato.
 - **Consegna at-least-once:** chi consuma deve essere idempotente. La

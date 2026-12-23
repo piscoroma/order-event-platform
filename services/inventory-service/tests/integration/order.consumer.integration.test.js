@@ -4,6 +4,7 @@ const createOutboxPublisher = require('../../src/messaging/outbox.publisher');
 const { startNatsContainer } = require('../utils/nats_testcontainer');
 const { mockLogger } = require('../utils/mock_logger');
 const { waitFor } = require('../utils/wait_for');
+const { InsufficientStockError } = require('../../src/errors/inventory.errors');
 
 describe('orderConsumer (integration)', () => {
    let container, url, natsClient, inventoryService, natsMetrics, consumer;
@@ -117,7 +118,7 @@ describe('orderConsumer (integration)', () => {
    });
 
    test('order.created with non-retryable error: missing nak, mark as failed', async () => {
-      inventoryService.reserveItems.mockRejectedValue(new Error('business rule violated'));
+      inventoryService.reserveItems.mockRejectedValue(new InsufficientStockError('C', 2, 1));
 
       await natsClient.getJs().publish(
          'order.created',
