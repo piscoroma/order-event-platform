@@ -218,15 +218,42 @@ function createInventoryService({
       }
 
       try {
-         await mongoRetryWithTransaction(async (session) => {
+         const released = await mongoRetryWithTransaction(async (session) => {
 
-            await OrderProcessingState.findOneAndUpdate(
-               { orderId },
-               { status: 'cancelled' },
-               { session }
+            // Atomically claim the release operation.
+            // Avoid race condition between two consumer that
+            // try to elaborate simultaneously the same 
+            // `order.cancelled` event
+            const state = await OrderProcessingState.findOneAndUpdate(
+               {
+                  orderId,
+                  status: 'done'
+               },
+               {
+                  $set: { status: 'cancelled' }
+               },
+               {
+                  session,
+                  returnDocument: 'after'
+               }
             );
 
-            // Restore the stock.
+            // Already cancelled: release was already completed.
+            if (!state) {
+               const currentState = await OrderProcessingState
+                  .findOne({ orderId })
+                  .session(session);
+
+               if (currentState?.status === 'cancelled') {
+                  return false;
+               }
+
+               throw new ValidationError(
+                  `Cannot release order ${orderId} from state ${currentState?.status}`
+               );
+            }
+
+            // Only the done -> cancelled transition restores the stock.
             for (const { itemId, quantity } of items) {   
                
                const item = await Item
@@ -248,7 +275,12 @@ function createInventoryService({
                payload: { orderId }
             }, { session });
 
+            return true;
+
          });
+
+         // Already released by a previous delivery: nothing to count.
+         if (!released) return;
 
          inventoryReleasesTotal.inc({ status: 'success', reason: '' });
 
@@ -274,6 +306,13 @@ function createInventoryService({
       return item;
    }
 
+   // Placeholder for a cancellation processed before its order.created, which
+   // will then be skipped. A duplicate key error means the order has just
+   // been created: the message must be retried.
+   async function markCancelledBeforeCreation(orderId) {
+      await OrderProcessingState.create({ orderId, status: 'cancelled' });
+   }
+
    // Records a temporary failure and releases the lease, only if the caller
    // still owns it.
    async function resetProcessing(orderId, lockedAt) {
@@ -285,7 +324,7 @@ function createInventoryService({
 
    async function getStatus(orderId) {
       const record = await OrderProcessingState.findOne({ orderId });
-      return record.status
+      return record?.status
    }
 
    return {
@@ -296,6 +335,7 @@ function createInventoryService({
       failReservation,
       releaseItems,
       updateItemStock,
+      markCancelledBeforeCreation,
       recordInvalidPayload,
       resetProcessing,
       getStatus

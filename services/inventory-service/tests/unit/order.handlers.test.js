@@ -21,6 +21,7 @@ function setup({ outcome = 'acquired', failures = 0 } = {}) {
       resetProcessing: jest.fn().mockResolvedValue(),
       recordInvalidPayload: jest.fn(),
       getStatus: jest.fn(),
+      markCancelledBeforeCreation: jest.fn().mockResolvedValue(),
       releaseItems: jest.fn().mockResolvedValue()
    };
    const js = { publish: jest.fn().mockResolvedValue() };
@@ -114,6 +115,38 @@ describe('order.created handler', () => {
 });
 
 describe('order.cancelled handler', () => {
+
+   test.each(['failed', 'cancelled'])('ack an order %s', async (status) => {
+      const { cancelled, inventoryService } = setup();
+      inventoryService.getStatus.mockResolvedValue(status);
+      const msg = createMsg();
+
+      await cancelled.handle(msg, { orderId: 'o1', items });
+
+      expect(msg.ack).toHaveBeenCalled();
+      expect(inventoryService.releaseItems).not.toHaveBeenCalled();
+   });
+
+   test('mark as cancelled an order not yet created', async () => {
+      const { cancelled, inventoryService } = setup();
+      const msg = createMsg();
+
+      await cancelled.handle(msg, { orderId: 'o1', items });
+
+      expect(inventoryService.markCancelledBeforeCreation).toHaveBeenCalledWith('o1');
+      expect(msg.ack).toHaveBeenCalled();
+   });
+
+   test('retry later an order still processing', async () => {
+      const { cancelled, inventoryService } = setup();
+      inventoryService.getStatus.mockResolvedValue('processing');
+      const msg = createMsg();
+
+      await cancelled.handle(msg, { orderId: 'o1', items });
+
+      expect(msg.nak).toHaveBeenCalledWith(30_000);
+      expect(msg.ack).not.toHaveBeenCalled();
+   });
 
    test('release the items of an order done', async () => {
       const { cancelled, inventoryService } = setup();

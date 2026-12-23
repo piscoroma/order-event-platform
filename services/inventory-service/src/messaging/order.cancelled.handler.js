@@ -8,13 +8,18 @@ function createOrderCancelledHandler({ js, inventoryService, logger }) {
       const status = await inventoryService.getStatus(orderId);
 
       switch (status) {
-         case null: // order does not exists
+         case undefined: // order does not exist yet
+            await inventoryService.markCancelledBeforeCreation(orderId);
+            msg.ack();
+            return;
+
          case 'failed':
+         case 'cancelled':
             msg.ack();
             return;
 
          case 'processing':
-            msg.nack(2000);
+            msg.nak(30_000);
             return;
 
          case 'done':

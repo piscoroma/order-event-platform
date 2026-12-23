@@ -37,6 +37,7 @@ describe('orderConsumer (integration)', () => {
          resetProcessing: jest.fn().mockResolvedValue(),
          recordInvalidPayload: jest.fn(),
          getStatus: jest.fn(),
+         markCancelledBeforeCreation: jest.fn().mockResolvedValue(),
          releaseItems: jest.fn().mockResolvedValue(),
       };
 

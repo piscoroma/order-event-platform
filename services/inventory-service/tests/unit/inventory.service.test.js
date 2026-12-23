@@ -312,6 +312,7 @@ describe('outbox events and metrics', () => {
       await createItem();
       await reserve(items);
       await inventoryService.releaseItems('order-1', items);
+      await inventoryService.releaseItems('order-1', items); // duplicate
 
       expect(await stockOf()).toBe(10);
       expect(await eventTypes('order-1'))
@@ -342,6 +343,26 @@ describe('outbox events and metrics', () => {
 
       expect(mockInventoryMetrics.inventoryReservationsTotal.inc)
          .toHaveBeenCalledWith({ status: 'failed', reason: 'InvalidPayload' });
+   });
+
+});
+
+describe('cancellation before creation', () => {
+
+   test('the order can not be processed anymore', async () => {
+      await inventoryService.markCancelledBeforeCreation('order-1');
+
+      expect(await inventoryService.tryStartProcessing('order-1'))
+         .toEqual({ outcome: 'done' });
+   });
+
+   test('do not overwrite an order already created', async () => {
+      await inventoryService.tryStartProcessing('order-1');
+
+      await expect(
+         inventoryService.markCancelledBeforeCreation('order-1')
+      ).rejects.toMatchObject({ code: 11000 });
+      expect(await inventoryService.getStatus('order-1')).toBe('processing');
    });
 
 });
