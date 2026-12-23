@@ -3,6 +3,9 @@
 Gestisce l'inventario ed elabora gli eventi degli ordini. MongoDB (con
 transazioni, serve un replica set) e NATS JetStream.
 
+La specifica completa, con tutti i casi, è in [SPEC.md](SPEC.md). È la versione
+di riferimento: va aggiornata nello stesso commit che cambia il comportamento.
+
 ## Comandi
 
 Dalla root del repository (npm workspaces):
