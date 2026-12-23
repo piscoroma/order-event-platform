@@ -21,6 +21,7 @@ const createInventoryController = require('./controllers/inventory.controller');
 const createSystemController = require('./controllers/system.controller');
 const createInventoryRoutes = require('./routes/inventory.routes');
 const createSystemRoutes = require('./routes/system.routes');
+const createStuckOrdersSweeper = require('./jobs/stuck-orders.sweeper');
 const createOrderConsumer = require('./messaging/order.consumer');
 const createOutboxPublisher = require('./messaging/outbox.publisher');
 const createOutboxRepository = require('./repositories/outbox.repository');
@@ -70,6 +71,9 @@ container.register({
    natsClient: asFunction(createNatsClient).singleton(),
    orderConsumer: asFunction(createOrderConsumer).singleton(),
    outboxPublisher: asFunction(createOutboxPublisher).singleton(),
+
+   // jobs
+   stuckOrdersSweeper: asFunction(createStuckOrdersSweeper).singleton(),
 
    // repositories
    outboxRepository: asFunction(createOutboxRepository).singleton(),

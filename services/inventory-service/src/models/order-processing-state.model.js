@@ -16,6 +16,9 @@ const orderProcessingStateSchema = new mongoose.Schema(
    { timestamps: true }
 );
 
+// Used to find the orders stuck in processing.
+orderProcessingStateSchema.index({ status: 1, updatedAt: 1 });
+
 const OrderProcessingState = mongoose.model(
    'OrderProcessingState', orderProcessingStateSchema, 'orderProcessingStates'
 );

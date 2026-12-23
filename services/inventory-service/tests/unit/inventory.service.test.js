@@ -366,3 +366,23 @@ describe('cancellation before creation', () => {
    });
 
 });
+
+describe('failStuckOrders', () => {
+
+   const age = (orderId) => OrderProcessingState.collection.updateOne(
+      { orderId }, { $set: { updatedAt: new Date(Date.now() - 16 * 60_000) } }
+   );
+
+   test('fail only the orders not touched for too long', async () => {
+      await inventoryService.tryStartProcessing('old');
+      await age('old');
+      await inventoryService.tryStartProcessing('recent');
+
+      await inventoryService.failStuckOrders(15 * 60_000);
+
+      expect(await inventoryService.getStatus('old')).toBe('failed');
+      expect(await inventoryService.getStatus('recent')).toBe('processing');
+      expect(await eventTypes('old')).toEqual(['inventory.reservation.failed']);
+   });
+
+});

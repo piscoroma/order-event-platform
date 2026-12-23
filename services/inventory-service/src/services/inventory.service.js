@@ -6,6 +6,7 @@ const { InsufficientStockError, LeaseLostError } = require('../errors/inventory.
 const { mongoRetryWithTransaction } = require('../mongo/mongo-retry');
 
 const PROCESSING_LEASE_MS = 30_000;
+const STUCK_BATCH_SIZE = 100;
 
 function createInventoryService({ 
    logger, inventoryMetrics, outboxRepository 
@@ -205,6 +206,34 @@ function createInventoryService({
       inventoryReservationsTotal.inc({ status: 'failed', reason: err.name });
    }
 
+   // Fails the orders left in processing and not touched for olderThanMs.
+   async function failStuckOrders(olderThanMs) {
+      const stuck = await OrderProcessingState
+         .find({
+            status: 'processing',
+            updatedAt: { $lte: new Date(Date.now() - olderThanMs) }
+         })
+         .sort({ updatedAt: 1 })
+         .limit(STUCK_BATCH_SIZE);
+
+      const reason = new Error('Processing timed out');
+      reason.name = 'ProcessingTimeoutError';
+
+      for (const { orderId, lockedAt } of stuck) {
+         try {
+            // Fails only if nobody has acquired the order in the meantime.
+            await failReservation(orderId, lockedAt ?? null, reason);
+            logger.warn('Stuck order marked as failed', { orderId });
+         } catch (err) {
+            if (!(err instanceof LeaseLostError)) {
+               logger.error('Unable to fail stuck order', 
+                  { orderId, error: err.message }
+               );
+            }
+         }
+      }
+   }
+
    // An invalid order.created never reaches the database: only count it.
    function recordInvalidPayload() {
       inventoryReservationsTotal.inc({ status: 'failed', reason: 'InvalidPayload' });
@@ -333,6 +362,7 @@ function createInventoryService({
       tryStartProcessing,
       reserveItems,
       failReservation,
+      failStuckOrders,
       releaseItems,
       updateItemStock,
       markCancelledBeforeCreation,
