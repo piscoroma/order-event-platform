@@ -1,9 +1,10 @@
 const { createOrderCreatedHandler } = require('../../src/messaging/order.created.handler');
 const { createOrderCancelledHandler } = require('../../src/messaging/order.cancelled.handler');
-const { AlreadyProcessingError } = require('../../src/errors/inventory.errors');
+const { LeaseLostError } = require('../../src/errors/inventory.errors');
 const { mockLogger } = require('../utils/mock_logger');
 
 const items = [{ itemId: 'item-1', quantity: 1 }];
+const lockedAt = new Date();
 
 const createMsg = (deliveryCount = 1) => ({
    subject: 'order.created',
@@ -12,10 +13,9 @@ const createMsg = (deliveryCount = 1) => ({
    nak: jest.fn()
 });
 
-function setup() {
+function setup({ outcome = 'acquired', failures = 0 } = {}) {
    const inventoryService = {
-      isProcessed: jest.fn().mockResolvedValue(false),
-      markProcessing: jest.fn().mockResolvedValue(),
+      tryStartProcessing: jest.fn().mockResolvedValue({ outcome, lockedAt, failures }),
       reserveItems: jest.fn().mockResolvedValue(),
       failReservation: jest.fn().mockResolvedValue(),
       resetProcessing: jest.fn().mockResolvedValue(),
@@ -39,8 +39,7 @@ const timeout = () => Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })
 describe('order.created handler', () => {
 
    test('ack an order already processed', async () => {
-      const { created, inventoryService } = setup();
-      inventoryService.isProcessed.mockResolvedValue(true);
+      const { created, inventoryService } = setup({ outcome: 'done' });
       const msg = createMsg();
 
       await created.handle(msg, { orderId: 'o1', items });
@@ -49,37 +48,50 @@ describe('order.created handler', () => {
       expect(inventoryService.reserveItems).not.toHaveBeenCalled();
    });
 
-   test('ack an order taken by another consumer', async () => {
-      const { created, inventoryService } = setup();
-      inventoryService.markProcessing.mockRejectedValue(new AlreadyProcessingError('o1'));
+   test('nak a busy order', async () => {
+      const { created, inventoryService } = setup({ outcome: 'busy' });
       const msg = createMsg();
 
       await created.handle(msg, { orderId: 'o1', items });
 
-      expect(msg.ack).toHaveBeenCalled();
+      expect(msg.nak).toHaveBeenCalledWith(30_000);
+      expect(msg.ack).not.toHaveBeenCalled();
       expect(inventoryService.reserveItems).not.toHaveBeenCalled();
    });
 
-   test('retry a temporary error', async () => {
+   test('only nak when the lease is lost', async () => {
       const { created, inventoryService } = setup();
+      inventoryService.reserveItems.mockRejectedValue(new LeaseLostError('o1'));
+      const msg = createMsg();
+
+      await created.handle(msg, { orderId: 'o1', items });
+
+      expect(msg.nak).toHaveBeenCalledWith(30_000);
+      expect(inventoryService.failReservation).not.toHaveBeenCalled();
+      expect(inventoryService.resetProcessing).not.toHaveBeenCalled();
+   });
+
+   test('retry a temporary error, whatever the delivery count', async () => {
+      const { created, inventoryService } = setup({ failures: 1 });
       inventoryService.reserveItems.mockRejectedValue(timeout());
-      const msg = createMsg(2);
+      const msg = createMsg(9);
 
       await created.handle(msg, { orderId: 'o1', items });
 
-      expect(inventoryService.resetProcessing).toHaveBeenCalledWith('o1');
+      expect(inventoryService.resetProcessing).toHaveBeenCalledWith('o1', lockedAt);
+      expect(inventoryService.failReservation).not.toHaveBeenCalled();
       expect(msg.nak).toHaveBeenCalledWith(4000);
    });
 
-   test('send to DLQ at the third delivery', async () => {
-      const { created, inventoryService } = setup();
+   test('send to DLQ at the third failure', async () => {
+      const { created, inventoryService } = setup({ failures: 2 });
       inventoryService.reserveItems.mockRejectedValue(timeout());
-      const msg = createMsg(3);
+      const msg = createMsg();
 
       await created.handle(msg, { orderId: 'o1', items });
 
       expect(inventoryService.failReservation).toHaveBeenCalledWith(
-         'o1', expect.any(Error),
+         'o1', lockedAt, expect.any(Error),
          { attempt: 3, originalSubject: 'order.created' }
       );
       expect(msg.ack).toHaveBeenCalled();

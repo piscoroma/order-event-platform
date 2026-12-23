@@ -5,7 +5,7 @@ const OrderProcessingState = require('../../src/models/order-processing-state.mo
 const OutboxEvent = require('../../src/models/outbox-event.model');
 const createOutboxRepository = require('../../src/repositories/outbox.repository');
 const createInventoryService = require('../../src/services/inventory.service');
-const { NotFoundError, InsufficientStockError, ValidationError, AlreadyProcessingError } = require('../../src/errors/inventory.errors');
+const { NotFoundError, InsufficientStockError, ValidationError, LeaseLostError } = require('../../src/errors/inventory.errors');
 const { mockLogger } = require('../utils/mock_logger')
 
 const mockInventoryMetrics = {
@@ -19,10 +19,10 @@ const inventoryService = createInventoryService({
    outboxRepository: createOutboxRepository(),
 });
 
-// marks the order as processing and reserves the items
+// acquires the lease of the order and reserves the items
 async function reserve(items, orderId = 'order-1') {
-   await inventoryService.markProcessing(orderId);
-   return inventoryService.reserveItems(orderId, items);
+   const { lockedAt } = await inventoryService.tryStartProcessing(orderId);
+   return inventoryService.reserveItems(orderId, lockedAt, items);
 }
 
 const createItem = (stock = 10) => 
@@ -33,7 +33,7 @@ const stockOf = async (id = 'item-1') => (await Item.findById(id)).stock;
 const eventTypes = async (orderId) => 
    (await OutboxEvent.find({ orderId })).map((e) => e.eventType).sort();
 
-// the unique index on orderId prevents two consumers from taking an order
+// the unique index on orderId is what makes the first acquisition atomic
 beforeAll(async () => {
    await Promise.all([
       Item.init(), OrderProcessingState.init(), OutboxEvent.init()
@@ -226,26 +226,80 @@ describe('releaseItems', () => {
 
 });
 
-describe('idempotency', () => {
+describe('tryStartProcessing', () => {
 
-   test('return false if order does not exist', async () => {
-      expect(await inventoryService.isProcessed('order-999')).toBe(false);
+   const expire = (orderId) => OrderProcessingState.updateOne(
+      { orderId }, { lockedAt: new Date(Date.now() - 31_000) }
+   );
+
+   test('acquire a new order, then report it as busy', async () => {
+      const first = await inventoryService.tryStartProcessing('order-1');
+      const second = await inventoryService.tryStartProcessing('order-1');
+
+      expect(first).toMatchObject({ outcome: 'acquired', failures: 0 });
+      expect(second).toEqual({ outcome: 'busy' });
    });
 
-   test('raise AlreadyProcessingError on a second markProcessing', async () => {
-      await inventoryService.markProcessing('order-1');
+   test.each(['done', 'failed', 'cancelled'])(
+      'report an order in status %s as done', 
+      async (status) => {
+         await OrderProcessingState.create({ orderId: 'order-1', status });
+
+         expect(await inventoryService.tryStartProcessing('order-1'))
+            .toEqual({ outcome: 'done' });
+      }
+   );
+
+   test('let only one consumer take over an expired lease', async () => {
+      await inventoryService.tryStartProcessing('order-1');
+      await expire('order-1');
+
+      const results = await Promise.all([
+         inventoryService.tryStartProcessing('order-1'),
+         inventoryService.tryStartProcessing('order-1')
+      ]);
+
+      expect(results.map((r) => r.outcome).sort()).toEqual(['acquired', 'busy']);
+   });
+
+   test('acquire a processing order without lockedAt', async () => {
+      await OrderProcessingState.collection.insertOne(
+         { orderId: 'order-1', status: 'processing' }
+      );
+
+      expect((await inventoryService.tryStartProcessing('order-1')).outcome)
+         .toBe('acquired');
+   });
+
+   test('a consumer that lost the lease can not write anymore', async () => {
+      await createItem();
+      const items = [{ itemId: 'item-1', quantity: 1 }];
+      const slow = await inventoryService.tryStartProcessing('order-1');
+      await expire('order-1');
+      await inventoryService.tryStartProcessing('order-1');
 
       await expect(
-         inventoryService.markProcessing('order-1')
-      ).rejects.toThrow(AlreadyProcessingError);
-      expect(await inventoryService.isProcessed('order-1')).toBe(false);
+         inventoryService.reserveItems('order-1', slow.lockedAt, items)
+      ).rejects.toThrow(LeaseLostError);
+      await expect(
+         inventoryService.failReservation('order-1', slow.lockedAt, new Error('x'))
+      ).rejects.toThrow(LeaseLostError);
+      await inventoryService.resetProcessing('order-1', slow.lockedAt);
+
+      const state = await OrderProcessingState.findOne({ orderId: 'order-1' });
+      expect(state.status).toBe('processing');
+      expect(state.failures).toBe(0);
+      expect(state.lockedAt).not.toBeNull();
+      expect(await stockOf()).toBe(10);
+      expect(await eventTypes('order-1')).toEqual([]);
    });
 
-   test('a reserved order is processed', async () => {
-      await createItem();
-      await reserve([{ itemId: 'item-1', quantity: 1 }]);
+   test('resetProcessing releases the lease and counts the failure', async () => {
+      const { lockedAt } = await inventoryService.tryStartProcessing('order-1');
+      await inventoryService.resetProcessing('order-1', lockedAt);
 
-      expect(await inventoryService.isProcessed('order-1')).toBe(true);
+      expect(await inventoryService.tryStartProcessing('order-1'))
+         .toMatchObject({ outcome: 'acquired', failures: 1 });
    });
 
 });
@@ -267,10 +321,10 @@ describe('outbox events and metrics', () => {
    });
 
    test('a failure with dlq saves both events', async () => {
-      await inventoryService.markProcessing('order-1');
+      const { lockedAt } = await inventoryService.tryStartProcessing('order-1');
 
       await inventoryService.failReservation(
-         'order-1', new Error('boom'),
+         'order-1', lockedAt, new Error('boom'),
          { attempt: 3, originalSubject: 'order.created' }
       );
 

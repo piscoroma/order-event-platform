@@ -2,8 +2,10 @@ const { NotFoundError, ValidationError } = require('@order-event-platform/shared
 
 const Item = require('../models/item.model');
 const OrderProcessingState = require('../models/order-processing-state.model');
-const { InsufficientStockError, AlreadyProcessingError } = require('../errors/inventory.errors');
+const { InsufficientStockError, LeaseLostError } = require('../errors/inventory.errors');
 const { mongoRetryWithTransaction } = require('../mongo/mongo-retry');
+
+const PROCESSING_LEASE_MS = 30_000;
 
 function createInventoryService({ 
    logger, inventoryMetrics, outboxRepository 
@@ -21,7 +23,84 @@ function createInventoryService({
       return item;
    }
 
-   async function reserveItems(orderId, items) {
+   // Returns { outcome, lockedAt, failures }. The last two are set only when
+   // acquired. lockedAt proves the ownership of the lease in the following writes.
+   // outcome:
+   //  'acquired' -> this consumer owns the lease and must process the order
+   //  'done'     -> the order reached a final state, nothing left to do
+   //  'busy'     -> another consumer may own the lease, retry later
+   async function tryStartProcessing(orderId){
+      // First attempt: create the processing state.
+      const lockedAt = new Date();
+
+      try {
+         await OrderProcessingState.create({
+            orderId,
+            status: 'processing',
+            lockedAt
+         });
+
+         return { outcome: 'acquired', lockedAt, failures: 0 };
+
+      } catch (err) {
+         // 11000 is the mongo code for duplicate key: the processing
+         // state already exists. Any other error is raised.
+         if (err.code !== 11000) {
+            throw err;
+         }
+      }
+
+      const state = await OrderProcessingState.findOne({ orderId });
+
+      if (!state) {
+         // The document disappeared between the operations.
+         return { outcome: 'busy' };
+      }
+
+      if (state.status !== 'processing') {
+         return { outcome: 'done' };
+      }
+
+      // Atomically acquire the lease, only if expired.
+      // { lockedAt: null } also matches documents without the field.
+      const newLockedAt = new Date();
+      const updated = await OrderProcessingState.findOneAndUpdate(
+         {
+            orderId,
+            status: 'processing',
+            $or: [
+               { lockedAt: null },
+               { lockedAt: { $lte: new Date(Date.now() - PROCESSING_LEASE_MS) } }
+            ]
+         },
+         { $set: { lockedAt: newLockedAt } },
+         { returnDocument: 'after' }
+      );
+
+      return updated
+         ? { 
+            outcome: 'acquired', 
+            lockedAt: newLockedAt, 
+            failures: updated.failures ?? 0 
+         }
+         : { outcome: 'busy' };
+   }
+
+   // Moves the order to a final state only if the caller still owns the lease.
+   // Throwing aborts the whole transaction.
+   async function closeProcessing(orderId, lockedAt, status, session) {
+      const owned = await OrderProcessingState.findOneAndUpdate(
+         { orderId, status: 'processing', lockedAt },
+         { status },
+         { session }
+      );
+
+      if (!owned) {
+         throw new LeaseLostError(orderId);
+      }
+   }
+
+   async function reserveItems(orderId, lockedAt, items) {
       for (const { itemId, quantity } of items) {
          if (!itemId || quantity < 1) {
             throw new ValidationError(`Invalid item entry: ${itemId}`);
@@ -30,6 +109,8 @@ function createInventoryService({
       
       const result = await mongoRetryWithTransaction(
          async (session) => {
+
+            await closeProcessing(orderId, lockedAt, 'done', session);
 
             let totalAmount = 0;
             const reserved = [];
@@ -68,12 +149,6 @@ function createInventoryService({
                totalAmount: Math.round(totalAmount * 100) / 100
             }
 
-            await OrderProcessingState.findOneAndUpdate(
-               { orderId },
-               { status: 'done' },
-               { session }
-            );
-
             await outboxRepository.create({
                eventId: crypto.randomUUID(),
                eventType: 'inventory.reserved',
@@ -97,14 +172,10 @@ function createInventoryService({
 
    // dlq ({ attempt, originalSubject }) is passed when retries are exhausted:
    // the DLQ event is then saved together with the failure.
-   async function failReservation(orderId, err, dlq){
+   async function failReservation(orderId, lockedAt, err, dlq){
       await mongoRetryWithTransaction(async (session) => {
             
-         await OrderProcessingState.findOneAndUpdate(
-            { orderId },
-            { status: 'failed' },
-            { session }
-         );
+         await closeProcessing(orderId, lockedAt, 'failed', session);
 
          await outboxRepository.create({
             eventId: crypto.randomUUID(),
@@ -203,26 +274,13 @@ function createInventoryService({
       return item;
    }
 
-   async function isProcessed(orderId) {
-      const record = await OrderProcessingState.findOne({ orderId });
-      return record?.status === 'done' || record?.status === 'failed' || record?.status === 'cancelled';
-   }
-
-   async function markProcessing(orderId) {
-      try {
-         await OrderProcessingState.create({ orderId, status: 'processing' });
-         logger.debug('Order marked as processing', { orderId });
-      } catch (err) {
-         if (err.code === 11000) {
-            // duplicate key — another pod has already taken this order
-            throw new AlreadyProcessingError(orderId);
-         }
-         throw err;
-      }
-   }
-
-   async function resetProcessing(orderId) {
-      await OrderProcessingState.deleteOne({ orderId });
+   // Records a temporary failure and releases the lease, only if the caller
+   // still owns it.
+   async function resetProcessing(orderId, lockedAt) {
+      await OrderProcessingState.updateOne(
+         { orderId, status: 'processing', lockedAt },
+         { $set: { lockedAt: null }, $inc: { failures: 1 } }
+      );
    }
 
    async function getStatus(orderId) {
@@ -233,8 +291,7 @@ function createInventoryService({
    return {
       listItems,
       getItem,
-      isProcessed,
-      markProcessing,
+      tryStartProcessing,
       reserveItems,
       failReservation,
       releaseItems,

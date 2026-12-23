@@ -10,7 +10,8 @@ const ORDERS_STREAM = 'ORDERS';
 const INVENTORY_STREAM = 'INVENTORY';
 const CONSUMER_NAME = 'inventory-service';
 
-const MAX_RETRIES = 5;
+// Higher than the retries of the handlers: deliveries are also spent waiting.
+const MAX_DELIVERIES = 20;
 
 function createOrderConsumer({ natsClient, inventoryService, logger, natsMetrics }) {
 
@@ -56,8 +57,9 @@ function createOrderConsumer({ natsClient, inventoryService, logger, natsMetrics
       }
       
       // consume on ORDERS stream
+      let consumerInfo = null;
       try {
-         await jsm.consumers.info(ORDERS_STREAM, CONSUMER_NAME);
+         consumerInfo = await jsm.consumers.info(ORDERS_STREAM, CONSUMER_NAME);
          logger.info('Consumer already exists', { consumer: CONSUMER_NAME });
       } catch {
          await jsm.consumers.add(ORDERS_STREAM, {
@@ -66,9 +68,17 @@ function createOrderConsumer({ natsClient, inventoryService, logger, natsMetrics
             ack_policy: 'explicit',
             deliver_policy: 'all',
             ack_wait: 30 * 1e9,
-            max_deliver: MAX_RETRIES,
+            max_deliver: MAX_DELIVERIES,
          });
          logger.info('Consumer created', { consumer: CONSUMER_NAME });
+      }
+
+      // align a consumer created with a previous configuration
+      if (consumerInfo && consumerInfo.config.max_deliver !== MAX_DELIVERIES) {
+         await jsm.consumers.update(ORDERS_STREAM, CONSUMER_NAME, {
+            max_deliver: MAX_DELIVERIES
+         });
+         logger.info('Consumer updated', { consumer: CONSUMER_NAME });
       }
 
       const consumer = await js.consumers.get(ORDERS_STREAM, CONSUMER_NAME);

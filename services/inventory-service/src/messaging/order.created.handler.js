@@ -1,8 +1,10 @@
 const { buildHeaders, getBackoffMs } = require('@order-event-platform/shared/messaging/consumer.utils');
 
-const { AlreadyProcessingError } = require('../errors/inventory.errors');
+const { LeaseLostError } = require('../errors/inventory.errors');
 
 const MAX_RETRIES = 3;
+// Not shorter than the processing lease of the inventory service.
+const BUSY_RETRY_DELAY_MS = 30_000;
 
 function createOrderCreatedHandler({ js, inventoryService, logger }) {
 
@@ -21,35 +23,40 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
       }
       
       const orderId = payload.orderId;
-      const attempt = msg.info.deliveryCount ?? 1;
+      const delivery = msg.info.deliveryCount ?? 1;
 
-      logger.info('An event order.created is arrived', {orderId, attempt});
+      logger.info('An event order.created is arrived', {orderId, delivery});
       
-      if (await inventoryService.isProcessed(orderId)) {
-         logger.info('Order already processed, skipping message', {orderId});
+      const { outcome, lockedAt, failures } =
+         await inventoryService.tryStartProcessing(orderId);
+
+      if (outcome === 'done') {
+         logger.info('Order already processed, skipping message', { orderId });
          msg.ack();
          return 'ack';
       }
 
-      try {
-         await inventoryService.markProcessing(orderId);
-      } catch (err) {
-         if (err instanceof AlreadyProcessingError) {
-            logger.info('Order already being processed, skipping message', {orderId});
-            msg.ack();
-            return 'ack';
-         }
-         throw err;
+      if (outcome === 'busy') {
+         logger.info('Order being processed, retrying later', { orderId });
+         msg.nak(BUSY_RETRY_DELAY_MS);
+         return 'nak';
       }
 
       try {
          logger.info('Start processing order', {orderId});
-         await inventoryService.reserveItems(orderId, payload.items);
+         await inventoryService.reserveItems(orderId, lockedAt, payload.items);
 
          msg.ack();
          return 'ack'
 
       } catch (err) {
+         if (err instanceof LeaseLostError) {
+            // Another consumer took over: leave the order to it.
+            logger.warn('Processing lease lost, retrying later', { orderId });
+            msg.nak(BUSY_RETRY_DELAY_MS);
+            return 'nak';
+         }
+
          const retryable =
             ['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(err.code) ||
             err.retryable === true;
@@ -61,16 +68,19 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
 
          if (!retryable) {
             // Business failure
-            await inventoryService.failReservation(orderId, err);
+            await inventoryService.failReservation(orderId, lockedAt, err);
 
             msg.ack();
             return 'ack'
          }
 
+         // Deliveries spent waiting for the lease are not attempts.
+         const attempt = failures + 1;
+
          // max retry reached, send DLQ
          if (attempt >= MAX_RETRIES) {
             await inventoryService.failReservation(
-               orderId, err,
+               orderId, lockedAt, err,
                { attempt, originalSubject: msg.subject }
             );
             logger.info('Max retries reached, order sent to DLQ', {orderId});
@@ -80,7 +90,7 @@ function createOrderCreatedHandler({ js, inventoryService, logger }) {
          }
 
          // delegate retry to JetStream
-         await inventoryService.resetProcessing(orderId);
+         await inventoryService.resetProcessing(orderId, lockedAt);
          msg.nak(getBackoffMs(attempt));
          return 'nak'
       }

@@ -29,8 +29,9 @@ describe('orderConsumer (integration)', () => {
       jest.clearAllMocks();
 
       inventoryService = {
-         isProcessed: jest.fn().mockResolvedValue(false),
-         markProcessing: jest.fn().mockResolvedValue(),
+         tryStartProcessing: jest.fn().mockResolvedValue(
+            { outcome: 'acquired', lockedAt: new Date(), failures: 0 }
+         ),
          reserveItems: jest.fn().mockResolvedValue(),
          failReservation: jest.fn().mockResolvedValue(),
          resetProcessing: jest.fn().mockResolvedValue(),
@@ -68,7 +69,7 @@ describe('orderConsumer (integration)', () => {
       await waitFor(() => inventoryService.reserveItems.mock.calls.length > 0);
 
       expect(inventoryService.reserveItems).toHaveBeenCalledWith(
-         'ord-1', [{ sku: 'A', qty: 2 }]
+         'ord-1', expect.any(Date), [{ sku: 'A', qty: 2 }]
       );
    });
 
@@ -125,7 +126,7 @@ describe('orderConsumer (integration)', () => {
       await waitFor(() => inventoryService.failReservation.mock.calls.length > 0);
 
       expect(inventoryService.failReservation).toHaveBeenCalledWith(
-         'ord-4', expect.any(Error)
+         'ord-4', expect.any(Date), expect.any(Error)
       );
    });
 

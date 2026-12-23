@@ -15,7 +15,15 @@ class AlreadyProcessingError extends Error {
    }
 }
 
+class LeaseLostError extends Error {
+   constructor(orderId) {
+      super(`Processing lease lost for order ${orderId}`);
+      this.name = 'LeaseLostError';
+   }
+}
+
 module.exports = {
    InsufficientStockError,
-   AlreadyProcessingError
+   AlreadyProcessingError,
+   LeaseLostError
 };

@@ -8,6 +8,10 @@ const orderProcessingStateSchema = new mongoose.Schema(
          enum: ['processing', 'done', 'failed', 'cancelled'],
          required: true,
       },
+      // Timestamp of the current processing lease.
+      lockedAt: { type: Date },
+      // Temporary errors occurred while processing the order.
+      failures: { type: Number, default: 0 }
    },
    { timestamps: true }
 );
