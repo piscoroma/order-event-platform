@@ -9,7 +9,7 @@ test.beforeAll(async () => {
    await natsClient.connect();
    await natsClient.ensureStream(
       'ORDERS',
-      ['order.created', 'order.confirmed', 'order.failed']
+      ['order.created', 'order.cancelled', 'order.confirmed', 'order.failed']
    );     
 }, 30000);
 

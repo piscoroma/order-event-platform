@@ -24,7 +24,7 @@ async function start() {
 
       await natsClient.ensureStream(
          'ORDERS',
-         ['order.created', 'order.confirmed', 'order.failed']
+         ['order.created', 'order.cancelled', 'order.confirmed', 'order.failed']
       );
 
       // Awaited: it creates the INVENTORY stream the publisher needs.
